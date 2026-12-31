@@ -15,8 +15,14 @@ var ui: GameUI
 var sun: DirectionalLight3D
 var environment: Environment
 var avatar: MeshInstance3D
+var life: Life
+var sky_material: ShaderMaterial
+var water_material: ShaderMaterial
+var _press_at := Vector2.ZERO
 
 func _ready() -> void:
+	# Menus keep working while the world is paused.
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	var testing := "--selftest" in OS.get_cmdline_user_args()
 	if testing:
 		settings.path = "user://selftest_settings.cfg"
@@ -38,6 +44,11 @@ func _ready() -> void:
 	add_child(god)
 	god.setup(terrain)
 	_make_avatar()
+	life = Life.new()
+	add_child(life)
+	life.setup(terrain, scenery)
+	for part in [terrain, scenery, player, god, life]:
+		part.process_mode = Node.PROCESS_MODE_PAUSABLE
 	ui = GameUI.new()
 	add_child(ui)
 	ui.setup(settings)
@@ -57,6 +68,7 @@ func _make_inputs() -> void:
 		"look_left": [KEY_LEFT], "look_right": [KEY_RIGHT], "look_up": [KEY_UP], "look_down": [KEY_DOWN],
 		"run": [KEY_SHIFT], "jump": [KEY_SPACE], "switch_view": [KEY_TAB, KEY_G], "pause": [KEY_ESCAPE],
 		"zoom_in": [KEY_E, KEY_EQUAL], "zoom_out": [KEY_Q, KEY_MINUS],
+		"time_stop": [KEY_T], "time_step": [KEY_Y], "time_slower": [KEY_BRACKETLEFT], "time_faster": [KEY_BRACKETRIGHT], "follow": [KEY_F],
 	}
 	for action in keys:
 		if InputMap.has_action(action):
@@ -70,6 +82,7 @@ func _make_inputs() -> void:
 func _make_sky_and_light() -> void:
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky.gdshader")
+	sky_material = sky_mat
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	sky.radiance_size = Sky.RADIANCE_SIZE_64
@@ -100,12 +113,13 @@ func _make_sky_and_light() -> void:
 
 func _make_water() -> void:
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(700, 700)
-	plane.subdivide_width = 140
-	plane.subdivide_depth = 140
+	plane.size = Vector2(4000, 4000)
+	plane.subdivide_width = 200
+	plane.subdivide_depth = 200
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/water.gdshader")
 	mat.set_shader_parameter("ground_height", terrain.height_texture())
+	water_material = mat
 	var water := MeshInstance3D.new()
 	water.mesh = plane
 	water.material_override = mat
@@ -143,7 +157,7 @@ func apply_settings(save := true) -> void:
 
 func set_mode(next: Mode) -> void:
 	mode = next
-	get_tree().paused = false
+	get_tree().paused = mode == Mode.PAUSED
 	player.active = mode == Mode.WALK
 	god.active = mode == Mode.GOD
 	var from_above := mode == Mode.GOD or mode == Mode.TITLE or (mode == Mode.PAUSED and paused_from == Mode.GOD)
@@ -164,18 +178,71 @@ func set_mode(next: Mode) -> void:
 			ui.hint.text = ""
 		Mode.WALK:
 			ui.show_only(null)
-			ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  Space jump  ·  Tab God View  ·  Esc pause"
+			ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  Space jump  ·  Tab God View  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
 		Mode.GOD:
 			ui.show_only(null)
-			ui.hint.text = "WASD move  ·  drag or arrows turn  ·  scroll or Q/E zoom  ·  Tab return to body  ·  Esc pause"
+			ui.hint.text = "WASD move  ·  drag or arrows turn  ·  scroll or Q/E zoom  ·  click a person  ·  F follow  ·  T stop time  ·  [ ] speed  ·  Tab return  ·  Esc pause"
 	ui.crosshair.visible = mode == Mode.WALK
 
 func _process(delta: float) -> void:
 	if mode == Mode.TITLE:
 		god.yaw += delta * 0.04
+	if life.following and life.selected != null and mode == Mode.GOD:
+		god.focus = life.selected.position
+	_light_for_time()
+	_show_status()
+
+func _light_for_time() -> void:
+	var hour := fmod(life.state.minute + life.state.partial(), 1440.0) / 60.0
+	var height := sin((hour - 5.5) / 14.5 * PI)  # sunrise 05:30, sunset 20:00
+	var daylight := smoothstep(-0.25, 0.25, height)
+	var up := clampf(height, 0.0, 1.0)
+	# At night the same light stands in for the moon.
+	sun.rotation_degrees = Vector3(-lerpf(12.0, 55.0, up) if height > -0.1 else -40.0, 38.0 + (hour - 9.0) * 8.0, 0)
+	sun.light_color = Color(0.55, 0.65, 0.95).lerp(Color(1.0, 0.62, 0.38).lerp(Color(1.0, 0.91, 0.76), smoothstep(0.0, 0.45, height)), daylight)
+	sun.light_energy = lerpf(0.55, 1.45, daylight)
+	environment.ambient_light_color = Color(0.34, 0.44, 0.75).lerp(Color(0.60, 0.70, 0.85), daylight)
+	environment.ambient_light_energy = lerpf(1.5, 1.05, daylight)
+	environment.fog_light_color = Color(0.05, 0.08, 0.15).lerp(Color(0.72, 0.81, 0.88), daylight)
+	sky_material.set_shader_parameter("daylight", daylight)
+	water_material.set_shader_parameter("daylight", daylight)
+
+func _show_status() -> void:
+	var playing := mode == Mode.WALK or mode == Mode.GOD
+	ui.clock.visible = playing
+	var pace := "stopped" if not life.running else "x%d" % int(life.speed())
+	ui.clock.text = "%s   %s" % [life.state.clock_text(), pace]
+	ui.person_card.visible = mode == Mode.GOD and life.selected != null
+	if ui.person_card.visible:
+		ui.person_text.text = life.describe(life.selected)
+
+## The person drawn nearest the clicked point, if any is close.
+func person_at(screen: Vector2) -> PersonView:
+	for v in life.views:
+		var point := v.global_position + Vector3(0, 1.0, 0)
+		if not god.camera.is_position_behind(point) and god.camera.unproject_position(point).distance_to(screen) < 45.0:
+			return v
+	return null
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause"):
+	var playing := mode == Mode.WALK or mode == Mode.GOD
+	if playing and event.is_action_pressed("time_stop"):
+		life.running = not life.running
+	elif playing and event.is_action_pressed("time_step") and not life.running:
+		life.state.step()
+	elif playing and event.is_action_pressed("time_faster"):
+		life.speed_index = mini(life.speed_index + 1, Life.SPEEDS.size() - 1)
+	elif playing and event.is_action_pressed("time_slower"):
+		life.speed_index = maxi(life.speed_index - 1, 0)
+	elif mode == Mode.GOD and event.is_action_pressed("follow"):
+		if life.selected == null and not life.views.is_empty():
+			life.selected = life.views[0]
+			life.following = true
+		else:
+			life.following = not life.following
+	elif event.is_action_pressed("pause") and ui.settings_panel.visible:
+		ui.close_settings()
+	elif event.is_action_pressed("pause"):
 		if mode == Mode.WALK or mode == Mode.GOD:
 			paused_from = mode
 			set_mode(Mode.PAUSED)
@@ -192,6 +259,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif mode == Mode.GOD:
 		if event is InputEventMouseMotion and event.button_mask != 0:
 			god.turn(event.relative)
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			# A click selects; a drag turns the camera.
+			if event.pressed:
+				_press_at = event.position
+			elif event.position.distance_to(_press_at) < 8.0:
+				life.selected = person_at(event.position)
+				life.following = false
 		elif event is InputEventMouseButton and event.pressed:
 			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 				god.zoom(-0.08)

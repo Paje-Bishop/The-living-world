@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode cull_disabled;
 
 uniform sampler2D ground_height : filter_linear, repeat_disable;
+uniform float daylight = 1.0;
 
 varying vec3 world;
 
@@ -37,7 +38,7 @@ void fragment() {
 
 	ALBEDO = mix(body * (1.0 - fresnel), vec3(0.75), foam);
 	// The sky mirrored in the surface.
-	EMISSION = vec3(0.30, 0.46, 0.66) * fresnel * (1.0 - foam);
+	EMISSION = vec3(0.30, 0.46, 0.66) * fresnel * (1.0 - foam) * mix(0.08, 1.0, daylight);
 	ROUGHNESS = 0.08;
 	ALPHA = clamp(mix(0.35, 0.95, smoothstep(0.0, 1.4, depth)) + fresnel + foam, 0.0, 1.0);
 }

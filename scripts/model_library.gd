@@ -30,6 +30,14 @@ func far_mesh(id: String) -> Mesh:
 		return mesh(id)
 	return mesh(id + "_far")
 
+## A whole scene from a file, for models that bring their own animation.
+func scene(id: String) -> Node3D:
+	var path := _override_path(id)
+	if path == "":
+		return null
+	var packed := load(path) as PackedScene
+	return packed.instantiate() as Node3D if packed != null else null
+
 func _override_path(id: String) -> String:
 	for ext in EXTENSIONS:
 		var path := "%s/%s.%s" % [folder, id, ext]
@@ -76,6 +84,7 @@ func _builtin(id: String) -> Mesh:
 		"rock": return _rock()
 		"grass": return _grass()
 		"flower": return _flower()
+		"spring": return _spring()
 	push_warning("Unknown model " + id)
 	return BoxMesh.new()
 
@@ -237,6 +246,30 @@ func _rock() -> ArrayMesh:
 	mat.uv1_scale = Vector3.ONE * 0.6
 	mat.roughness = 0.95
 	mesh.surface_set_material(0, mat)
+	return mesh
+
+func _spring() -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var stone := _rock()
+	var st := _start()
+	for i in 11:
+		var angle := TAU * i / 11.0
+		var turn := Basis(Vector3.UP, angle * 2.3).scaled(Vector3.ONE * _rng.randf_range(0.28, 0.42))
+		st.append_from(stone, 0, Transform3D(turn, Vector3(cos(angle), 0.02, sin(angle)) * Vector3(0.95, 1, 0.95)))
+	st.commit(mesh)
+	mesh.surface_set_material(0, stone.surface_get_material(0))
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.9
+	disc.bottom_radius = 0.9
+	disc.height = 0.12
+	var water := SurfaceTool.new()
+	water.append_from(disc, 0, Transform3D(Basis(), Vector3(0, 0.08, 0)))
+	water.commit(mesh)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.10, 0.34, 0.42)
+	mat.roughness = 0.05
+	mat.metallic = 0.3
+	mesh.surface_set_material(1, mat)
 	return mesh
 
 func _flower() -> ArrayMesh:

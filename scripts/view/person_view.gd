@@ -1,0 +1,101 @@
+class_name PersonView
+extends Node3D
+## How one person looks. Reads the world state and never changes it.
+## Drop assets/models/person.glb in to replace the built-in figure; animations named
+## "idle", "walk" and "drink" are played if the file has them.
+
+var person: Dictionary
+var terrain: WorldTerrain
+var label: Label3D
+var body := Node3D.new()
+var animation: AnimationPlayer
+var _limbs: Array[Node3D] = []
+var _phase := 0.0
+
+func setup(p: Dictionary, t: WorldTerrain, library: ModelLibrary) -> void:
+	person = p
+	terrain = t
+	add_child(body)
+	var custom := library.scene("person")
+	if custom != null:
+		body.add_child(custom)
+		animation = custom.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	else:
+		_build_figure()
+	label = Label3D.new()
+	label.text = p.name
+	label.position.y = 2.15
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	# Same size on screen however far away, so people are easy to find.
+	label.fixed_size = true
+	label.pixel_size = 0.0011
+	label.no_depth_test = true
+	label.outline_size = 12
+	add_child(label)
+	position = _spot()
+
+func _spot() -> Vector3:
+	var at: Vector2 = person.position
+	return Vector3(at.x, terrain.height_at(at.x, at.y), at.y)
+
+func _part(parent: Node3D, mesh: Mesh, at: Vector3, color: Color) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = 0.9
+	var m := MeshInstance3D.new()
+	m.mesh = mesh
+	m.position = at
+	m.material_override = mat
+	parent.add_child(m)
+
+func _capsule(radius: float, height: float) -> CapsuleMesh:
+	var c := CapsuleMesh.new()
+	c.radius = radius
+	c.height = height
+	return c
+
+func _joint(at: Vector3) -> Node3D:
+	var j := Node3D.new()
+	j.position = at
+	body.add_child(j)
+	_limbs.append(j)
+	return j
+
+func _build_figure() -> void:
+	var skin := Color(0.72, 0.52, 0.38)
+	var tunic := Color(0.45, 0.22, 0.18)
+	var cloth := Color(0.20, 0.22, 0.28)
+	_part(body, _capsule(0.19, 0.68), Vector3(0, 1.17, 0), tunic)
+	var head := SphereMesh.new()
+	head.radius = 0.14
+	head.height = 0.3
+	_part(body, head, Vector3(0, 1.66, 0), skin)
+	var hair := SphereMesh.new()
+	hair.radius = 0.155
+	hair.height = 0.3
+	_part(body, hair, Vector3(0, 1.70, 0.045), Color(0.14, 0.09, 0.06))
+	for side in [-1.0, 1.0]:
+		var leg := _joint(Vector3(side * 0.10, 0.88, 0))
+		_part(leg, _capsule(0.085, 0.9), Vector3(0, -0.44, 0), cloth)
+	for side in [-1.0, 1.0]:
+		var arm := _joint(Vector3(side * 0.26, 1.42, 0))
+		_part(arm, _capsule(0.06, 0.66), Vector3(0, -0.29, 0), skin)
+
+func refresh(delta: float, running: bool) -> void:
+	var target := _spot()
+	var move := target - position
+	position = position.lerp(target, minf(1.0, delta * 8.0))
+	var walking: bool = person.activity in ["walking to water", "going home"]
+	if walking and Vector2(move.x, move.z).length() > 0.02:
+		body.rotation.y = lerp_angle(body.rotation.y, atan2(-move.x, -move.z), minf(1.0, delta * 8.0))
+	if animation != null:
+		var clip := "walk" if walking else ("drink" if person.activity == "drinking" else "idle")
+		if animation.has_animation(clip) and animation.current_animation != clip:
+			animation.play(clip)
+		return
+	if running and walking:
+		_phase += delta * 7.0
+	var swing := sin(_phase) * 0.55 if walking else 0.0
+	for i in _limbs.size():
+		_limbs[i].rotation.x = swing * (1.0 if i % 3 == 0 else -1.0)
+	body.rotation.x = lerpf(body.rotation.x, -0.5 if person.activity == "drinking" else 0.0, minf(1.0, delta * 5.0))

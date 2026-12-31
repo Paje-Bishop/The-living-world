@@ -13,7 +13,7 @@ var distance := 55.0
 func setup(t: WorldTerrain) -> void:
 	terrain = t
 	camera = Camera3D.new()
-	camera.far = 600.0
+	camera.far = 2500.0
 	add_child(camera)
 	_place()
 

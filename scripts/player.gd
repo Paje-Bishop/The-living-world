@@ -28,7 +28,7 @@ func setup(t: WorldTerrain) -> void:
 	add_child(col)
 	camera = Camera3D.new()
 	camera.position.y = 1.6
-	camera.far = 400.0
+	camera.far = 2500.0
 	add_child(camera)
 	floor_max_angle = deg_to_rad(52)
 	floor_snap_length = 0.4
@@ -62,6 +62,10 @@ func _physics_process(delta: float) -> void:
 		speed *= 0.6
 	velocity.x = move_toward(velocity.x, dir.x * speed, 40.0 * delta)
 	velocity.z = move_toward(velocity.z, dir.z * speed, 40.0 * delta)
+	if not active:
+		# A body you have left stands still; it does not coast.
+		velocity.x = 0.0
+		velocity.z = 0.0
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	elif active and Input.is_action_just_pressed("jump"):

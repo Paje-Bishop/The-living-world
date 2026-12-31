@@ -23,7 +23,7 @@ func build(t: WorldTerrain, world_seed: int) -> void:
 	for id in groups:
 		_trees(id, groups[id])
 	_add_trunks(spots)
-	_scatter(library.mesh("rock"), _spots(230, 4.0, -0.6, 0.6), 0.25, 1.5, 0.0, true)
+	_add_rock_collision(_scatter(library.mesh("rock"), _spots(230, 4.0, -0.6, 0.6), 0.25, 1.5, 0.0, true))
 	_scatter(library.mesh("bush"), _spots(340, 6.0, 1.0, 1.2), 0.6, 1.3, 90.0, false)
 	for n in _scatter(library.mesh("grass"), _spots(9000, 0.0, 0.8, 0.0), 0.65, 1.35, 45.0, false):
 		grass_nodes.append(n)
@@ -105,4 +105,21 @@ func _add_trunks(spots: Array[Vector3]) -> void:
 		col.shape = shape
 		col.position = p + Vector3(0, 1.5, 0)
 		body.add_child(col)
+	add_child(body)
+
+## Boulders you could not step over are solid; pebbles are not.
+func _add_rock_collision(nodes: Array[MultiMeshInstance3D]) -> void:
+	var body := StaticBody3D.new()
+	for node in nodes:
+		for i in node.multimesh.instance_count:
+			var xf := node.multimesh.get_instance_transform(i)
+			var size := xf.basis.get_scale().x
+			if size < 0.8:
+				continue
+			var shape := SphereShape3D.new()
+			shape.radius = 0.65 * size
+			var col := CollisionShape3D.new()
+			col.shape = shape
+			col.position = node.position + xf.origin + Vector3(0, 0.1 * size, 0)
+			body.add_child(col)
 	add_child(body)

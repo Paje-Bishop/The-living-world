@@ -69,6 +69,100 @@ func _check_model_swapping() -> void:
 	check(library.mesh("oak").get_surface_count() == 2, "models without a file stay built-in")
 	DirAccess.remove_absolute("user://swaptest/pine.tscn")
 
+## The three problems ChatGPT found in Build 1.
+func _check_review_bugs() -> void:
+	var player: Player = main.player
+	key(KEY_SPACE, true)
+	await frames(10)
+	key(KEY_SPACE, false)
+	await tap(KEY_ESCAPE)
+	var at := player.position
+	var time: int = main.life.state.minute
+	await frames(90)
+	check(player.position.distance_to(at) < 0.001 and main.life.state.minute == time, "pause freezes you and the clock, even mid-jump")
+	main.ui.open_settings(main.ui.pause_panel)
+	await tap(KEY_ESCAPE)
+	check(main.mode == main.Mode.PAUSED and main.ui.pause_panel.visible, "Esc in settings goes back one step")
+	await tap(KEY_ESCAPE)
+	await frames(60)
+	key(KEY_W, true)
+	await frames(30)
+	key(KEY_TAB, true)
+	await frames(2)
+	at = player.position
+	await frames(30)
+	check(Vector2(player.position.x - at.x, player.position.z - at.z).length() < 0.02, "your body does not slide after switching to God View")
+	key(KEY_TAB, false)
+	key(KEY_W, false)
+	await frames(3)
+	await tap(KEY_TAB)
+
+## Time, age, thirst and drinking.
+func _check_life() -> void:
+	var w := WorldState.new()
+	w.add_source("s", Vector2(10, 0))
+	var p := w.add_person("p", "Test", -9124, Vector2.ZERO, 58)
+	check(w.age(p) == 24, "age comes from the birth date")
+	w.advance(19)
+	check(p.thirst == 59 and p.activity == "idle", "thirst builds slowly")
+	w.advance(1)
+	check(p.thirst == 60 and p.activity == "walking to water", "a thirsty person sets off for water")
+	w.advance(20)
+	check(w.events.size() == 1 and w.events[0].after == w.events[0].before - 45, "they drink once and feel it")
+	w.advance(1440)
+	check(w.age(p) == 25, "they are a year older on their birthday")
+	var dry := WorldState.new()
+	dry.add_source("s", Vector2(3, 0)).available = false
+	var q := dry.add_person("q", "Dry", 0, Vector2.ZERO, 70)
+	dry.advance(30)
+	check(dry.events.is_empty() and q.activity == "looking for water", "no water means no pretend drinking")
+
+	# And the real person in the real world.
+	await tap(KEY_TAB)
+	var life: Life = main.life
+	await tap(KEY_F)
+	# Panels update on drawn frames, which lag behind on slow machines.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(life.selected != null and main.ui.person_card.visible, "F follows a person and shows who they are")
+	var before := life.state.events.size()
+	life.state.people[0].thirst = 70
+	if life.state.people[0].activity == "going home":
+		life.state.people[0].activity = "idle"
+	life.speed_index = 1
+	var furthest := 0.0
+	var from: Vector2 = life.state.people[0].position
+	for i in 900:
+		await get_tree().process_frame
+		furthest = maxf(furthest, from.distance_to(life.state.people[0].position))
+		if life.state.events.size() > before:
+			break
+	check(life.state.events.size() > before and furthest > 3.0, "Mara walks to the spring and drinks (walked %.0f m)" % furthest)
+	life.speed_index = 0
+	main.god.distance = 10.0
+	main.god.pitch = 0.45
+	await frames(30)
+	await shot("8_mara")
+	var view := life.views[0]
+	check(main.person_at(main.god.camera.unproject_position(view.global_position + Vector3(0, 1, 0))) == view, "clicking on her selects her")
+	await tap(KEY_T)
+	var minute := life.state.minute
+	await frames(120)
+	check(life.state.minute == minute, "T stops time")
+	await tap(KEY_Y)
+	check(life.state.minute == minute + 1, "Y steps one minute")
+	await tap(KEY_T)
+	life.state.minute = 18 * 60 + 5
+	await frames(10)
+	await shot("9_evening")
+	life.state.minute = 23 * 60
+	await frames(10)
+	await shot("10_night")
+	life.state.minute = 10 * 60
+	life.following = false
+	life.selected = null
+	await tap(KEY_TAB)
+
 func _run() -> void:
 	await frames(30)
 	var player: Player = main.player
@@ -141,6 +235,8 @@ func _run() -> void:
 	main.ui.show_only(main.ui.pause_panel)
 	await tap(KEY_ESCAPE)
 	check(main.mode == main.Mode.WALK, "Esc resumes")
+	await _check_review_bugs()
+	await _check_life()
 	main.settings.quality = 1
 	main.apply_settings(false)
 

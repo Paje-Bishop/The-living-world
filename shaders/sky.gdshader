@@ -1,5 +1,7 @@
 shader_type sky;
 
+uniform float daylight = 1.0;
+
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
 	vec2 i = floor(p);
@@ -26,5 +28,5 @@ void sky() {
 		float d = max(dot(EYEDIR, LIGHT0_DIRECTION), 0.0);
 		col += vec3(1.0, 0.85, 0.55) * (pow(d, 900.0) * 2.0 + pow(d, 12.0) * 0.18);
 	}
-	COLOR = col;
+	COLOR = mix(vec3(0.015, 0.025, 0.06) + col * 0.04, col, daylight);
 }

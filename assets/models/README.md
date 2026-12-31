@@ -12,6 +12,8 @@ No code changes. `.glb`, `.gltf` or `.tscn` all work.
 | `rock` | boulder | 1 m |
 | `grass` | one tuft of grass | 0.5 m |
 | `flower` | one flower | 0.35 m |
+| `spring` | drinking spring | 0.3 m |
+| `person` | a person (may include `idle`, `walk`, `drink` animations) | 1.8 m |
 
 Models should be Y-up, in metres, with the origin where they touch the ground.
 Keep them light (trees under 3,000 triangles) so older computers stay smooth.

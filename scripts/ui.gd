@@ -15,6 +15,9 @@ var settings_panel: Control
 var hint: Label
 var fps: Label
 var crosshair: Label
+var clock: Label
+var person_card: PanelContainer
+var person_text: Label
 var first_button := {}
 var _return_to: Control
 
@@ -40,6 +43,18 @@ func setup(s: Settings) -> void:
 	settings_panel = _settings_panel(root)
 	hint = _corner(root, Control.PRESET_BOTTOM_LEFT)
 	fps = _corner(root, Control.PRESET_TOP_RIGHT)
+	clock = _corner(root, Control.PRESET_TOP_LEFT)
+	person_card = PanelContainer.new()
+	var back := StyleBoxFlat.new()
+	back.bg_color = Color(0.04, 0.08, 0.09, 0.7)
+	back.set_corner_radius_all(12)
+	back.set_content_margin_all(16)
+	person_card.add_theme_stylebox_override("panel", back)
+	person_card.position = Vector2(14, 48)
+	person_card.visible = false
+	root.add_child(person_card)
+	person_text = Label.new()
+	person_card.add_child(person_text)
 	crosshair = Label.new()
 	crosshair.text = "•"
 	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -135,7 +150,7 @@ func _settings_panel(root: Control) -> Control:
 		settings.show_fps = on
 		settings_changed.emit())
 	v.add_child(check)
-	_button(v, "Done", func(): show_only(_return_to))
+	_button(v, "Done", close_settings)
 	return made[0]
 
 func _corner(root: Control, preset: int) -> Label:
@@ -147,13 +162,16 @@ func _corner(root: Control, preset: int) -> Label:
 	l.set_anchors_and_offsets_preset(preset, Control.PRESET_MODE_MINSIZE, 14)
 	if preset == Control.PRESET_TOP_RIGHT:
 		l.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	else:
+	elif preset == Control.PRESET_BOTTOM_LEFT:
 		l.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	return l
 
 func open_settings(from: Control) -> void:
 	_return_to = from
 	show_only(settings_panel)
+
+func close_settings() -> void:
+	show_only(_return_to)
 
 func show_only(panel: Control) -> void:
 	for p in [title_panel, pause_panel, settings_panel]:
