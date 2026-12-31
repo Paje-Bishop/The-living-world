@@ -31,6 +31,18 @@ const NEEDS := {
 		"doing": "eating", "searching": "looking for food", "done": "ate"},
 }
 
+# ---- Rest ----------------------------------------------------------------
+## Tiredness runs 0 to 100, like the needs above.
+const TIRE_EVERY := 12  # game minutes awake per point
+const SLEEP_EVERY := 6  # game minutes asleep per point recovered (about 8 hours from 80)
+## The night, when a tired person goes home to sleep. Hours, 24-hour clock.
+const BEDTIME := 21.0
+const BED_TIRED := 40  # tired enough to go to bed at night
+const EXHAUSTED := 90  # this tired, they sleep whatever the hour
+const WAKE_TIRED := 20  # in daylight they get up once this rested
+const WAKE_NEED := 85  # thirst or hunger this strong wakes a sleeper
+const SLEEP_NEED_SLOWDOWN := 2  # needs build this many times slower asleep
+
 # ---- Camera and saving ----------------------------------------------------
 ## While following someone the camera looks down at least this steeply (radians).
 const FOLLOW_PITCH := 0.75

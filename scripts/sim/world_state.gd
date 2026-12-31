@@ -34,9 +34,9 @@ func clock_text() -> String:
 func age(person: Dictionary) -> int:
 	return maxi(0, floori(float(day() - int(person.birth_day)) / DAYS_PER_YEAR))
 
-func add_person(id: String, person_name: String, birth_day: int, position: Vector2, thirst: int, hunger := 0) -> Dictionary:
+func add_person(id: String, person_name: String, birth_day: int, position: Vector2, thirst: int, hunger := 0, tiredness := 0) -> Dictionary:
 	var p := {"id": id, "name": person_name, "birth_day": birth_day, "position": position, "thirst": thirst,
-		"hunger": hunger, "activity": "idle", "need": "", "target": "", "path": PackedVector2Array(), "timer": 0, "home": position}
+		"hunger": hunger, "tiredness": tiredness, "slept_from": 0, "why": "", "activity": "idle", "need": "", "target": "", "path": PackedVector2Array(), "timer": 0, "home": position}
 	people.append(p)
 	return p
 
@@ -59,24 +59,90 @@ func partial() -> float:
 func step() -> void:
 	minute += 1
 	for p in people:
+		var asleep: bool = p.activity == "sleeping"
 		for key in NEEDS:
-			if minute % int(NEEDS[key].every) == 0:
+			if minute % (int(NEEDS[key].every) * (Tuning.SLEEP_NEED_SLOWDOWN if asleep else 1)) == 0:
 				p[key] = mini(100, p[key] + 1)
+		if asleep:
+			if minute % Tuning.SLEEP_EVERY == 0:
+				p.tiredness = maxi(0, p.tiredness - 1)
+		elif minute % Tuning.TIRE_EVERY == 0:
+			p.tiredness = mini(100, p.tiredness + 1)
 		_live(p)
 
+func is_night() -> bool:
+	var hour := (minute % MINUTES_PER_DAY) / 60.0
+	return hour >= Tuning.BEDTIME or hour < Tuning.SUNRISE
+
+func _wants_sleep(p: Dictionary) -> bool:
+	return p.tiredness >= Tuning.EXHAUSTED or (is_night() and p.tiredness >= Tuning.BED_TIRED)
+
 func _live(p: Dictionary) -> void:
-	if p.need != "" and p.activity == NEEDS[p.need].doing:
+	if p.activity == "sleeping":
+		_sleep(p)
+	elif NEEDS.has(p.need) and p.activity == NEEDS[p.need].doing:
 		p.timer -= 1
 		if p.timer <= 0:
 			_finish(p)
-	elif p.need != "" and p.activity == NEEDS[p.need].going:
+	elif NEEDS.has(p.need) and p.activity == NEEDS[p.need].going:
 		_walk(p)
 	else:
 		for key in NEEDS:
 			if p[key] >= NEEDS[key].at and _seek(p, key):
 				return
-		if p.activity == "going home":
+		if p.need == "rest":
 			_walk(p)
+		elif _wants_sleep(p):
+			_go_to_bed(p)
+		elif p.activity == "going home":
+			_walk(p)
+
+## Home to sleep. With no way there they lie down where they are; nobody is moved by magic.
+func _go_to_bed(p: Dictionary) -> void:
+	p.need = "rest"
+	p.target = "home"
+	p.why = "exhausted" if p.tiredness >= Tuning.EXHAUSTED else "night"
+	p.path = PackedVector2Array() if _at_home(p) else find_path.call(p.position, p.home)
+	if p.path.is_empty():
+		_lie_down(p)
+	else:
+		p.activity = "walking home to sleep"
+
+func _at_home(p: Dictionary) -> bool:
+	return p.position.distance_to(p.home) <= REACH
+
+func _lie_down(p: Dictionary) -> void:
+	p.path = PackedVector2Array()
+	p.target = "home" if _at_home(p) else "ground"
+	p.activity = "sleeping"
+	p.slept_from = p.tiredness
+
+## They wake rested in daylight, or for a strong need they can actually do something about.
+func _sleep(p: Dictionary) -> void:
+	for key in NEEDS:
+		if p[key] >= Tuning.WAKE_NEED and not _best_source(p, key).is_empty():
+			_wake(p, key)
+			_seek(p, key)
+			return
+	if not is_night() and p.tiredness <= Tuning.WAKE_TIRED:
+		_wake(p, "rested")
+
+## One record per sleep, written when they get up.
+func _wake(p: Dictionary, woke: String) -> void:
+	if p.tiredness < p.slept_from:
+		_record(p, "slept", p.target, p.slept_from, p.tiredness, p.why, {"woke": woke})
+	p.need = ""
+	p.target = ""
+	p.why = ""
+	p.activity = "idle"
+
+func _record(p: Dictionary, type: String, source: String, before: int, after: int, cause: String, more := {}) -> void:
+	var event := {"minute": minute, "person": p.id, "type": type, "source": source, "before": before, "after": after,
+		"cause": cause, "x": snappedf(p.position.x, 0.01), "z": snappedf(p.position.y, 0.01)}
+	event.merge(more)
+	events.append(event)
+	if events.size() > MAX_EVENTS:
+		events.remove_at(0)
 
 func _source(id: String) -> Dictionary:
 	for s in sources:
@@ -89,11 +155,10 @@ func _can_use(p: Dictionary) -> bool:
 	var s := _source(p.target)
 	return not s.is_empty() and s.available and p.position.distance_to(s.position) <= REACH
 
-## Head for the source with the shortest way to it. Ones with no way there are passed over.
-func _seek(p: Dictionary, key: String) -> bool:
-	var best_path := PackedVector2Array()
+## The usable source with the shortest way to it, as {id, path}. Empty if there is none.
+func _best_source(p: Dictionary, key: String) -> Dictionary:
+	var best := {}
 	var best_length := INF
-	var best_id := ""
 	for s in sources:
 		if not s.available or s.place != NEEDS[key].place:
 			continue
@@ -106,20 +171,26 @@ func _seek(p: Dictionary, key: String) -> bool:
 			length += from.distance_to(point)
 			from = point
 		# Equal distances go to the lower id, so the same world always plays the same way.
-		if length < best_length or (is_equal_approx(length, best_length) and s.id < best_id):
-			best_path = path
+		if length < best_length or (is_equal_approx(length, best_length) and s.id < best.id):
+			best = {"id": s.id, "path": path}
 			best_length = length
-			best_id = s.id
-	if best_id != "":
-		p.path = best_path
-		p.need = key
-		p.target = best_id
-		p.activity = NEEDS[key].going
-		return true
-	p.need = ""
-	p.target = ""
-	p.activity = NEEDS[key].searching
-	return false
+	return best
+
+func _seek(p: Dictionary, key: String) -> bool:
+	var best := _best_source(p, key)
+	if best.is_empty():
+		# Someone on their way to bed carries on to bed.
+		if p.need != "rest":
+			p.need = ""
+			p.target = ""
+			p.activity = NEEDS[key].searching
+		return false
+	p.path = best.path
+	p.need = key
+	p.target = best.id
+	p.why = key
+	p.activity = NEEDS[key].going
+	return true
 
 func _walk(p: Dictionary) -> void:
 	var left := WALK_SPEED
@@ -131,6 +202,10 @@ func _walk(p: Dictionary) -> void:
 		if left >= 0.0:
 			path.remove_at(0)
 	p.path = path
+	if p.need == "rest":
+		if _at_home(p) or path.is_empty():
+			_lie_down(p)
+		return
 	if p.need == "":
 		if path.is_empty():
 			p.activity = "idle"
@@ -159,9 +234,8 @@ func _finish(p: Dictionary) -> void:
 		return
 	var before: int = p[key]
 	p[key] = maxi(0, before - int(need.relief))
-	events.append({"minute": minute, "person": p.id, "type": need.done, "source": source_id, "before": before, "after": p[key]})
-	if events.size() > MAX_EVENTS:
-		events.remove_at(0)
+	_record(p, need.done, source_id, before, p[key], key)
+	p.why = ""
 	p.path = find_path.call(p.position, p.home)
 	p.activity = "going home" if not p.path.is_empty() else "idle"
 
@@ -169,7 +243,16 @@ func need_text(p: Dictionary) -> String:
 	var parts: Array[String] = []
 	parts.append("Thirsty" if p.thirst >= 60 else ("A little dry" if p.thirst >= 40 else "Not thirsty"))
 	parts.append("Hungry" if p.hunger >= 60 else ("Peckish" if p.hunger >= 40 else "Well fed"))
+	parts.append("Exhausted" if p.tiredness >= Tuning.EXHAUSTED else ("Tired" if p.tiredness >= 65 else ("A bit tired" if p.tiredness >= Tuning.BED_TIRED else "Rested")))
 	return ", ".join(parts)
+
+## Why they are doing what they are doing, in plain words. Empty when there is nothing to explain.
+func why_text(p: Dictionary) -> String:
+	if p.need == "rest" or p.activity == "sleeping":
+		return "Because they are worn out" if p.why == "exhausted" else "Because it is night and they are tired"
+	if NEEDS.has(p.need):
+		return "Because of " + String(p.need)
+	return ""
 
 # ---- Saving -----------------------------------------------------------------
 
@@ -177,11 +260,13 @@ func to_dict() -> Dictionary:
 	var saved_people := []
 	for p in people:
 		saved_people.append({"id": p.id, "name": p.name, "birth_day": p.birth_day, "thirst": p.thirst, "hunger": p.hunger,
-			"x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y})
+			"tiredness": p.tiredness, "slept_from": p.slept_from, "why": p.why, "activity": p.activity, "need": p.need,
+			"target": p.target, "timer": p.timer, "x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y})
 	return {"version": SAVE_VERSION, "minute": minute, "people": saved_people, "events": events.duplicate(true)}
 
 ## Applies a save on top of a freshly set up world. Returns false, changing nothing, if it is not usable.
-## Half-finished walks and drinks are not saved; people simply decide again.
+## What someone was doing carries on. Routes are worked out again. Saves from before
+## activities were kept still load: those people simply decide again.
 func apply_dict(data: Variant) -> bool:
 	if not data is Dictionary or int(data.get("version", 0)) != SAVE_VERSION or not data.get("people") is Array:
 		return false
@@ -193,17 +278,38 @@ func apply_dict(data: Variant) -> bool:
 		for p in people:
 			if p.id != entry.id:
 				continue
-			for key in ["birth_day", "thirst", "hunger"]:
+			for key in ["birth_day", "thirst", "hunger", "tiredness", "slept_from"]:
 				p[key] = int(entry.get(key, p[key]))
 			p.position = Vector2(entry.x, entry.z)
 			p.home = Vector2(entry.get("home_x", p.home.x), entry.get("home_z", p.home.y))
-			p.activity = "idle"
-			p.need = ""
-			p.target = ""
-			p.path = PackedVector2Array()
+			_resume(p, entry)
 	events.clear()
 	for e in data.get("events", []):
 		for key in ["minute", "before", "after"]:
 			e[key] = int(e[key])
 		events.append(e)
 	return true
+
+func _resume(p: Dictionary, entry: Dictionary) -> void:
+	p.activity = String(entry.get("activity", "idle"))
+	p.need = String(entry.get("need", ""))
+	p.target = String(entry.get("target", ""))
+	p.why = String(entry.get("why", ""))
+	p.timer = int(entry.get("timer", 0))
+	p.path = PackedVector2Array()
+	var goal: Variant = null
+	if p.need == "rest" and p.activity != "sleeping":
+		goal = p.home
+	elif NEEDS.has(p.need) and p.activity == NEEDS[p.need].going:
+		var s := _source(p.target)
+		if not s.is_empty():
+			goal = s.position
+	elif p.activity == "going home":
+		goal = p.home
+	if goal != null:
+		p.path = find_path.call(p.position, goal)
+		# No way there any more: stop and decide again.
+		if p.path.is_empty():
+			p.activity = "idle"
+			p.need = ""
+			p.target = ""

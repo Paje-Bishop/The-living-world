@@ -293,6 +293,102 @@ func _check_food_and_saving() -> void:
 	main.god.distance = 45.0
 	await tap(KEY_TAB)
 
+## Sleep: bedtime, waking, interruption, saving mid-sleep, and a week left alone.
+func _check_rest() -> void:
+	var w := WorldState.new()
+	w.add_source("w", Vector2(10, 0))
+	var early := w.add_person("a", "Early", 0, Vector2.ZERO, 0, 0, 30)
+	var late := w.add_person("b", "Late", 0, Vector2.ZERO, 0, 0, 5)
+	w.minute = 21 * 60
+	early.tiredness = 70
+	late.tiredness = 30
+	w.step()
+	check(early.activity == "sleeping" and late.activity != "sleeping", "at night the tired one sleeps and the rested one stays up")
+	var copy := WorldState.new()
+	copy.add_person("a", "Early", 0, Vector2.ZERO, 0)
+	copy.add_person("b", "Late", 0, Vector2.ZERO, 0)
+	w.advance(100)
+	var text := JSON.stringify(w.to_dict())
+	copy.apply_dict(JSON.parse_string(text))
+	check(copy.people[0].activity == "sleeping" and JSON.stringify(copy.to_dict()) == text, "a sleeper is still asleep after saving and loading")
+	w.advance(600)
+	copy.advance(600)
+	var slept := func(world: WorldState): return world.events.filter(func(e): return e.type == "slept" and e.person == "a")
+	check(slept.call(w).size() == 1 and JSON.stringify(slept.call(w)) == JSON.stringify(slept.call(copy)),
+		"the night passes midnight and records one sleep, the same after reloading")
+	check(early.activity != "sleeping" and early.tiredness <= Tuning.WAKE_TIRED + 10, "they get up in the morning, rested")
+	var event: Dictionary = slept.call(w)[0]
+	check(event.cause == "night" and event.woke == "rested" and event.has_all(["x", "z"]), "the record says why and where")
+
+	var old := WorldState.new()
+	old.add_person("p", "Test", 0, Vector2.ZERO, 0, 0, 33)
+	check(old.apply_dict({"version": 1, "minute": 600, "people": [{"id": "p", "x": 1.0, "z": 2.0, "thirst": 5}], "events": []})
+		and old.people[0].tiredness == 33 and old.people[0].activity == "idle", "a save from the last build still loads")
+
+	# Woken by thirst, drinks, goes back to bed.
+	var t := WorldState.new()
+	t.add_source("w", Vector2(6, 0))
+	var p := t.add_person("p", "Test", 0, Vector2.ZERO, 0, 0, 80)
+	t.minute = 22 * 60
+	t.advance(60)
+	p.thirst = 90
+	t.advance(40)
+	var kinds := t.events.map(func(e): return e.type)
+	check(kinds == ["slept", "drank"] and p.activity == "sleeping" and t.events[0].woke == "thirst",
+		"strong thirst wakes them, and they go back to bed %s" % str(kinds))
+	t.sources[0].available = false
+	p.thirst = 95
+	t.advance(60)
+	check(p.activity == "sleeping" and t.events.size() == 2, "with no water anywhere they do not keep waking")
+
+	# Home cut off: sleep where they are.
+	var cut := WorldState.new()
+	cut.find_path = func(_from: Vector2, _to: Vector2) -> PackedVector2Array: return PackedVector2Array()
+	var q := cut.add_person("q", "Cut", 0, Vector2.ZERO, 0, 0, 95)
+	q.position = Vector2(30, 0)
+	cut.step()
+	check(q.activity == "sleeping" and q.target == "ground" and q.position == Vector2(30, 0), "with no way home they sleep where they are")
+
+	# The real island, a week unattended.
+	var life: Life = main.life
+	var real := life.state
+	var before := real.events.size()
+	var nights := {"person-1": 0, "person-2": 0}
+	var worst := 0
+	for i in 7 * 1440:
+		real.step()
+		for person in real.people:
+			worst = maxi(worst, maxi(person.thirst, person.hunger))
+	for e in real.events.slice(before):
+		if e.type == "slept":
+			nights[e.person] += 1
+	check(nights["person-1"] >= 6 and nights["person-2"] >= 6 and worst < 100,
+		"a week alone: both sleep nightly (%s) and nobody is left starving (worst need %d)" % [str(nights), worst])
+
+	# And what you see.
+	real.minute = 23 * 60
+	for person in real.people:
+		person.thirst = 0
+		person.hunger = 0
+		person.tiredness = 80
+	real.advance(120)
+	await tap(KEY_TAB)
+	life.selected = life.views[0]
+	life.following = true
+	main.god.distance = 11.0
+	main.god.pitch = 0.9
+	await frames(60)
+	check(life.views[0].body.rotation.x < -1.4 and life.views[0].label.text.ends_with("(asleep)"), "a sleeper is seen lying down")
+	check("Because it is night" in life.describe(life.selected), "the card says why")
+	await shot("13_asleep")
+	await tap(KEY_ESCAPE)
+	check(main.mode == main.Mode.GOD and life.selected == null, "Esc closes the card without pausing")
+	await tap(KEY_ESCAPE)
+	check(main.mode == main.Mode.PAUSED, "a second Esc pauses")
+	await tap(KEY_ESCAPE)
+	await tap(KEY_TAB)
+	real.minute = 10 * 60
+
 func _check_low_setting() -> void:
 	main.set_mode(main.Mode.WALK)
 	var low := await _triangles(0)
@@ -399,6 +495,7 @@ func _run() -> void:
 	await _check_life()
 	await _check_food_and_saving()
 	await _check_build_3_findings()
+	await _check_rest()
 	await _check_low_setting()
 	main.settings.quality = 1
 	main.apply_settings(false)

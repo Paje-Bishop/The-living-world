@@ -24,8 +24,8 @@ func setup(terrain: WorldTerrain, scenery: Scenery) -> void:
 	state.add_source("spring-1", spring)
 	var berries := _open_spot(terrain, Vector2(10, -6))
 	# Born so that she turns 25 on the second day.
-	state.add_person("person-1", "Mara", -9124, camp, 58, 30)
-	state.add_person("person-2", "Ivo", -11415, _open_spot(terrain, Vector2(-9, 7)), 20, 57)
+	state.add_person("person-1", "Mara", -9124, camp, 58, 30, 10)
+	state.add_person("person-2", "Ivo", -11415, _open_spot(terrain, Vector2(-9, 7)), 20, 57, 30)
 	state.add_source("berries-1", berries, "food")
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = scenery.library.mesh("spring")
@@ -84,11 +84,18 @@ func select_next() -> void:
 
 func describe(v: PersonView) -> String:
 	var p := v.person
-	var lines := ["%s, %d" % [p.name, state.age(p)], String(p.activity).capitalize(), state.need_text(p)]
+	var lines := ["%s, %d" % [p.name, state.age(p)], String(p.activity).capitalize()]
+	var why := state.why_text(p)
+	if why != "":
+		lines.append(why)
+	lines.append(state.need_text(p))
+	var shown := 0
 	for i in range(state.events.size() - 1, -1, -1):
 		var e: Dictionary = state.events[i]
 		if e.person == p.id:
 			lines.append("%s: %s" % [String(e.type).capitalize(), WorldState.time_text(e.minute)])
-			break
-	lines.append("N  next person")
+			shown += 1
+			if shown == 3:
+				break
+	lines.append("N  next person   Esc  close")
 	return "\n".join(lines)

@@ -15,7 +15,9 @@ Download `TheLivingWorld-mac.zip` from the latest release, unzip it, right-click
 
 Tab (or G) switches view. Esc pauses.
 
-In God View, buttons at the top pause, step and change the speed of time. Click a person for their card, with Follow and Close buttons. Moving the camera yourself stops following.
+In God View, buttons at the top pause, step and change the speed of time. Click a person for their card, with Follow and Close buttons. Moving the camera yourself stops following. Esc closes the card.
+
+People walk home and sleep at night.
 
 The numbers that decide how the world feels (day length, needs, walk speed, light) are in `scripts/sim/tuning.gd`.
 

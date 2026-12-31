@@ -12,13 +12,34 @@ All **provisional**: nobody has agreed to them yet. Numbers live in `scripts/sim
 | People walking | 1.6 m per game minute | slower, more deliberate | judge in play |
 | Thirst | +1 per 10 min, acts at 60, drink -45 over 3 min | faster rhythm | keep |
 | Hunger | +1 per 20 min, acts at 60, meal -50 over 10 min | meal times | keep until there is a daily routine |
-| Priority | thirst before hunger; a started errand is finished | urgency scoring | keep while there are two needs |
+| Priority | thirst, then hunger, then sleep; a started errand is finished | urgency scoring | provisional, waiting on a needs arbitration spec |
 | Water and food | unlimited | runs out, regrows | change later, after sleep |
 | Choosing a place | shortest reachable walk | habit, preference | keep |
 | After drinking or eating | walks home | wander, work | placeholder |
-| Sleep | none | sleep at night | **next** |
+| Sleep | at home from 21:00 if tired; see the Build 7 table below | | built, provisional |
 | Title screen | world frozen | runs in background | keep |
 | Following | moving the camera lets go | camera offset while following | keep |
 | God camera | starts 55 m away, 10 to 150 m; follow looks down at 0.75 rad or more (`god_camera.gd`, `main.gd`) | fixed angle | judge in play |
 | Camp | trees cleared within 17 m of the start (`scenery.gd`) | per-building clearings | placeholder |
 | Saving | on pause, title, quit and every 30 s; one world (`save_game.gd`) | several worlds | keep |
+
+## Build 7: sleep and rest (all provisional)
+
+| Choice | As built | Alternatives / doubt |
+|---|---|---|
+| Tiredness | +1 per 12 game min awake | faster, so naps happen by day |
+| Recovery | -1 per 6 game min asleep | rest quality by place, once there is shelter |
+| Bedtime | from 21:00 if tiredness is 40 or more; 90 or more sleeps at any hour | personal bedtimes, so they do not move as one |
+| Getting up | from 05:30 once tiredness is 20 or less | fixed wake time |
+| What happens at night | they walk home and lie down in the open | a fire, beds, shelter |
+| No way home | sleep where they are | keep looking |
+| Waking early | thirst or hunger 85 or more, only if it can be met | |
+| Needs while asleep | build at half speed | |
+| Priority | thirst, hunger (at 60), then sleep | needs arbitration spec still to be written |
+| Records | one "slept" event per sleep, with place, cause and why they woke | |
+| Saving | activity, target and timer are kept; older saves still load | |
+| Card | adds a why-line and the last three events | |
+| Esc in God View | closes the person card first, then pauses | |
+| Night length | about 8 or 9 real minutes at x1 | likely feel risk: use x20, or skip ahead automatically |
+
+All numbers are in `scripts/sim/tuning.gd`.

@@ -310,6 +310,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		life.select_next()
 	elif event.is_action_pressed("pause") and ui.settings_panel.visible:
 		ui.close_settings()
+	elif mode == Mode.GOD and life.selected != null and event.is_action_pressed("pause"):
+		# Esc puts the card away first; a second press pauses.
+		life.selected = null
+		life.following = false
 	elif event.is_action_pressed("pause"):
 		if mode == Mode.WALK or mode == Mode.GOD:
 			paused_from = mode
