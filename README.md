@@ -1,0 +1,25 @@
+# The Living World
+
+A god game and life simulator, built in Godot 4.8 (Compatibility renderer).
+
+## Play on a Mac
+Download `TheLivingWorld-mac.zip` from the latest release, unzip it, right-click the app and choose **Open**.
+
+## Controls
+| | Walking | God View |
+|---|---|---|
+| Move | WASD (Shift faster) | WASD |
+| Look | mouse or arrows | drag or arrows |
+| Zoom | | scroll, pinch or Q/E |
+| Other | Space jump | |
+
+Tab (or G) switches view. Esc pauses.
+
+## Testing
+`godot --path . -- --selftest --shots=/some/folder` plays through the game, reports PASS/FAIL and saves screenshots.
+Every push runs this, builds the Mac app and checks it on an Intel Mac runner. A release is published only if all pass.
+
+**Not covered by automated tests:** frame rate on a real GPU, trackpad and mouse feel, and whether it is fun.
+
+## Reviewing (agents)
+Read the diff and the `screenshots` artifact from the workflow run. Log findings in the Notion Cross-Agent Log.

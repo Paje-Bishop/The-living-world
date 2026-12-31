@@ -1,0 +1,81 @@
+name: Test and build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  GODOT: "4.8-stable"
+
+jobs:
+  test-and-export:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot and export templates
+        run: |
+          base=https://github.com/godotengine/godot-builds/releases/download/$GODOT
+          curl -sSLfO $base/Godot_v${GODOT}_linux.x86_64.zip
+          curl -sSLfO $base/Godot_v${GODOT}_export_templates.tpz
+          unzip -q Godot_v${GODOT}_linux.x86_64.zip -d $HOME/godot
+          dir=$HOME/.local/share/godot/export_templates/${GODOT/-/.}
+          mkdir -p $dir && unzip -q -j Godot_v${GODOT}_export_templates.tpz 'templates/macos.zip' 'templates/version.txt' -d $dir
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgl1-mesa-dri >/dev/null
+          echo "G=$HOME/godot/Godot_v${GODOT}_linux.x86_64" >> $GITHUB_ENV
+      - name: Play test with screenshots
+        run: |
+          $G --headless --path . --import
+          mkdir -p shots
+          timeout 600 xvfb-run -a -s "-screen 0 1280x720x24" $G --path . --rendering-driver opengl3 --audio-driver Dummy -- --selftest --shots=$PWD/shots 2>&1 | tee test.log
+          grep -q "RESULT: 0 failures" test.log
+          ! grep -q "SCRIPT ERROR" test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+      - name: Export the Mac app
+        run: |
+          mkdir -p build
+          $G --headless --path . --export-release macOS build/TheLivingWorld-mac.zip
+          test -s build/TheLivingWorld-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-app
+          path: build/TheLivingWorld-mac.zip
+
+  check-on-a-mac:
+    needs: test-and-export
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-app
+      - name: Play test the real Mac app (no graphics)
+        run: |
+          unzip -q TheLivingWorld-mac.zip
+          app=$(ls -d *.app)
+          codesign --verify --deep "$app"
+          "$app/Contents/MacOS/"* --headless -- --selftest 2>&1 | tee test.log
+          grep -q "RESULT: 0 failures" test.log
+          ! grep -q "SCRIPT ERROR" test.log
+
+  publish:
+    needs: check-on-a-mac
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-app
+      - name: Publish download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create build-${{ github.run_number }} TheLivingWorld-mac.zip \
+            --repo ${{ github.repository }} --target ${{ github.sha }} \
+            --title "Playable build ${{ github.run_number }}" --latest \
+            --notes "Passed automated play tests. Speed on real graphics hardware is not tested."

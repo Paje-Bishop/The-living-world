@@ -1,0 +1,146 @@
+extends Node
+## Plays the game like a person would and reports what broke.
+## Run: godot --path . -- --selftest [--shots=/some/folder]
+
+var main: Node
+var failures := 0
+var shots := ""
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	main = get_parent()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shots="):
+			shots = a.trim_prefix("--shots=")
+	_run()
+
+func check(ok: bool, what: String) -> void:
+	print(("PASS  " if ok else "FAIL  ") + what)
+	if not ok:
+		failures += 1
+
+func frames(n: int) -> void:
+	for i in n:
+		await get_tree().physics_frame
+
+func key(code: Key, down: bool) -> void:
+	var e := InputEventKey.new()
+	e.physical_keycode = code
+	e.keycode = code
+	e.pressed = down
+	Input.parse_input_event(e)
+	Input.flush_buffered_events()
+
+func tap(code: Key) -> void:
+	key(code, true)
+	await frames(3)
+	key(code, false)
+	await frames(3)
+
+func hold(code: Key, n: int) -> void:
+	key(code, true)
+	await frames(n)
+	key(code, false)
+	await frames(20)
+
+func shot(label: String) -> void:
+	if shots == "" or DisplayServer.get_name() == "headless":
+		return
+	for i in 4:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(shots.path_join(label + ".png"))
+
+func _run() -> void:
+	await frames(30)
+	var player: Player = main.player
+	var terrain: WorldTerrain = main.terrain
+	check(main.mode == main.Mode.TITLE and main.ui.title_panel.visible, "title screen shows on launch")
+	await shot("1_title")
+
+	main.ui.first_button[main.ui.title_panel].pressed.emit()
+	await frames(60)
+	check(main.mode == main.Mode.WALK and player.camera.current, "Incarnate puts you in first person")
+	check(player.is_on_floor(), "you stand on the ground")
+	await shot("2_walk")
+
+	var start := player.position
+	await hold(KEY_W, 90)
+	check(player.position.distance_to(start) > 4.0, "W walks forward (moved %.1f m)" % player.position.distance_to(start))
+	var yaw := player.yaw
+	await hold(KEY_LEFT, 20)
+	check(player.yaw > yaw, "left arrow turns left")
+	var y := player.position.y
+	key(KEY_SPACE, true)
+	await frames(15)
+	check(player.position.y > y + 0.4, "Space jumps")
+	key(KEY_SPACE, false)
+	await frames(60)
+
+	var body := player.position
+	await tap(KEY_TAB)
+	check(main.mode == main.Mode.GOD and main.god.camera.current, "Tab opens God View")
+	var focus: Vector3 = main.god.focus
+	await hold(KEY_D, 30)
+	check(main.god.focus.distance_to(focus) > 3.0, "God View pans")
+	check(player.position.distance_to(body) < 0.05, "your body stays put while in God View")
+	var dist: float = main.god.distance
+	await hold(KEY_Q, 20)
+	check(main.god.distance > dist, "Q zooms out")
+	await shot("3_god")
+	await tap(KEY_TAB)
+	check(main.mode == main.Mode.WALK, "Tab returns to your body")
+
+	await tap(KEY_ESCAPE)
+	check(main.mode == main.Mode.PAUSED and main.ui.pause_panel.visible, "Esc pauses")
+	await shot("4_pause")
+	main.ui.open_settings(main.ui.pause_panel)
+	await frames(5)
+	await shot("5_settings")
+	main.settings.quality = 0
+	main.ui.settings_changed.emit()
+	var saved := Settings.new()
+	saved.path = main.settings.path
+	saved.load_file()
+	check(saved.quality == 0, "settings are saved")
+	main.ui.show_only(main.ui.pause_panel)
+	await tap(KEY_ESCAPE)
+	check(main.mode == main.Mode.WALK, "Esc resumes")
+	main.settings.quality = 1
+	main.apply_settings(false)
+
+	# Walk into the lake and make sure you neither drown nor fall through.
+	player.respawn()
+	await frames(10)
+	await hold(KEY_W, 480)
+	var ground := terrain.height_at(player.position.x, player.position.z)
+	check(ground > -1.5 and player.position.y > ground - 0.3, "the lake stops you wading too deep (ground %.2f)" % ground)
+	await shot("6_lake")
+
+	# Wander in every direction for a while; nobody should end up under the world.
+	var lowest := 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	Engine.time_scale = 3.0
+	for leg in 24:
+		player.yaw = rng.randf() * TAU
+		key(KEY_W, true)
+		key(KEY_SHIFT, true)
+		for i in 60:
+			await frames(1)
+			lowest = minf(lowest, player.position.y - terrain.height_at(player.position.x, player.position.z))
+		key(KEY_W, false)
+		key(KEY_SHIFT, false)
+	Engine.time_scale = 1.0
+	check(lowest > -0.5, "never fell through the ground while wandering (lowest %.2f)" % lowest)
+
+	main.set_mode(main.Mode.GOD)
+	main.god.focus = Vector3.ZERO
+	main.god.distance = 130.0
+	await frames(10)
+	await shot("7_island")
+	print("DRAW CALLS %d  PRIMITIVES %d" % [
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
+	print("RESULT: %d failures" % failures)
+	get_tree().quit(1 if failures > 0 else 0)

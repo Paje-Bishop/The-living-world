@@ -1,0 +1,166 @@
+class_name GameUI
+extends CanvasLayer
+## Title screen, pause menu, settings and the on-screen hints.
+
+signal incarnate
+signal god_view
+signal resume
+signal to_title
+signal settings_changed
+
+var settings: Settings
+var title_panel: Control
+var pause_panel: Control
+var settings_panel: Control
+var hint: Label
+var fps: Label
+var crosshair: Label
+var first_button := {}
+var _return_to: Control
+
+func setup(s: Settings) -> void:
+	settings = s
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.theme = _theme()
+	add_child(root)
+	title_panel = _panel(root, "The Living World", [
+		["Incarnate", func(): incarnate.emit()],
+		["God View", func(): god_view.emit()],
+		["Settings", func(): open_settings(title_panel)],
+		["Quit", func(): get_tree().quit()],
+	])
+	pause_panel = _panel(root, "Paused", [
+		["Keep Playing", func(): resume.emit()],
+		["Settings", func(): open_settings(pause_panel)],
+		["Title Screen", func(): to_title.emit()],
+		["Quit", func(): get_tree().quit()],
+	])
+	settings_panel = _settings_panel(root)
+	hint = _corner(root, Control.PRESET_BOTTOM_LEFT)
+	fps = _corner(root, Control.PRESET_TOP_RIGHT)
+	crosshair = Label.new()
+	crosshair.text = "•"
+	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	root.add_child(crosshair)
+
+func _theme() -> Theme:
+	var t := Theme.new()
+	t.default_font_size = 20
+	for state in [["normal", 0.55], ["hover", 0.75], ["pressed", 0.85], ["focus", 0.0]]:
+		var box := StyleBoxFlat.new()
+		box.bg_color = Color(0.06, 0.12, 0.10, state[1])
+		box.set_corner_radius_all(10)
+		box.set_content_margin_all(10)
+		if state[0] == "focus":
+			box.set_border_width_all(2)
+			box.border_color = Color(1.0, 0.85, 0.55)
+		t.set_stylebox(state[0], "Button", box)
+	return t
+
+func _box(root: Control, heading: String) -> Array:
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	var panel := PanelContainer.new()
+	var back := StyleBoxFlat.new()
+	back.bg_color = Color(0.04, 0.08, 0.09, 0.62)
+	back.set_corner_radius_all(18)
+	back.set_content_margin_all(28)
+	panel.add_theme_stylebox_override("panel", back)
+	center.add_child(panel)
+	var v := VBoxContainer.new()
+	v.custom_minimum_size.x = 340
+	v.add_theme_constant_override("separation", 12)
+	panel.add_child(v)
+	var label := Label.new()
+	label.text = heading
+	label.add_theme_font_size_override("font_size", 40)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(label)
+	return [center, v]
+
+func _button(parent: Control, text: String, action: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.pressed.connect(action)
+	parent.add_child(b)
+	return b
+
+func _panel(root: Control, heading: String, buttons: Array) -> Control:
+	var made := _box(root, heading)
+	for entry in buttons:
+		var b := _button(made[1], entry[0], entry[1])
+		if not first_button.has(made[0]):
+			first_button[made[0]] = b
+	return made[0]
+
+func _slider(parent: Control, text: String, low: float, high: float, step: float, value: float, changed: Callable) -> void:
+	var label := Label.new()
+	label.text = text
+	parent.add_child(label)
+	var s := HSlider.new()
+	s.min_value = low
+	s.max_value = high
+	s.step = step
+	s.value = value
+	s.value_changed.connect(func(v: float):
+		changed.call(v)
+		settings_changed.emit())
+	parent.add_child(s)
+
+func _settings_panel(root: Control) -> Control:
+	var made := _box(root, "Settings")
+	var v: VBoxContainer = made[1]
+	_slider(v, "Look speed", 0.2, 3.0, 0.1, settings.sensitivity, func(x): settings.sensitivity = x)
+	_slider(v, "Field of view", 55, 95, 1, settings.field_of_view, func(x): settings.field_of_view = x)
+	var label := Label.new()
+	label.text = "Graphics quality"
+	v.add_child(label)
+	var q := OptionButton.new()
+	for n in ["Low", "Medium", "High"]:
+		q.add_item(n)
+	q.selected = settings.quality
+	q.item_selected.connect(func(i: int):
+		settings.quality = i
+		settings_changed.emit())
+	v.add_child(q)
+	first_button[made[0]] = q
+	var check := CheckButton.new()
+	check.text = "Show frame rate"
+	check.button_pressed = settings.show_fps
+	check.toggled.connect(func(on: bool):
+		settings.show_fps = on
+		settings_changed.emit())
+	v.add_child(check)
+	_button(v, "Done", func(): show_only(_return_to))
+	return made[0]
+
+func _corner(root: Control, preset: int) -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", 16)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	l.add_theme_constant_override("outline_size", 5)
+	root.add_child(l)
+	l.set_anchors_and_offsets_preset(preset, Control.PRESET_MODE_MINSIZE, 14)
+	if preset == Control.PRESET_TOP_RIGHT:
+		l.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	else:
+		l.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	return l
+
+func open_settings(from: Control) -> void:
+	_return_to = from
+	show_only(settings_panel)
+
+func show_only(panel: Control) -> void:
+	for p in [title_panel, pause_panel, settings_panel]:
+		p.visible = p == panel
+	if panel != null:
+		first_button[panel].grab_focus.call_deferred()
+
+func _process(_delta: float) -> void:
+	fps.visible = settings.show_fps
+	fps.text = "%d fps" % Engine.get_frames_per_second()
