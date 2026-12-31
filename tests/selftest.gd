@@ -293,6 +293,22 @@ func _check_food_and_saving() -> void:
 	main.god.distance = 45.0
 	await tap(KEY_TAB)
 
+func _check_low_setting() -> void:
+	main.set_mode(main.Mode.WALK)
+	var low := await _triangles(0)
+	var medium := await _triangles(1)
+	print("QUALITY triangles in walking view: low %d, medium %d" % [low, medium])
+	check(DisplayServer.get_name() == "headless" or low < medium * 0.75, "Low draws much less than Medium")
+
+func _triangles(quality: int) -> int:
+	main.settings.quality = quality
+	main.apply_settings(false)
+	for i in 4:
+		await get_tree().process_frame
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+	return RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+
 func _run() -> void:
 	await frames(30)
 	var player: Player = main.player
@@ -383,6 +399,7 @@ func _run() -> void:
 	await _check_life()
 	await _check_food_and_saving()
 	await _check_build_3_findings()
+	await _check_low_setting()
 	main.settings.quality = 1
 	main.apply_settings(false)
 

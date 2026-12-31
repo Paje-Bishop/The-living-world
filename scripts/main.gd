@@ -159,12 +159,11 @@ func apply_settings(save := true) -> void:
 	player.sensitivity = settings.sensitivity
 	player.camera.fov = settings.field_of_view
 	var q := settings.quality
-	get_viewport().scaling_3d_scale = [0.65, 0.85, 1.0][q]
+	get_viewport().scaling_3d_scale = Tuning.RENDER_SCALE[q]
 	get_viewport().msaa_3d = Viewport.MSAA_2X if q == 2 else Viewport.MSAA_DISABLED
 	sun.shadow_enabled = q > 0
 	sun.directional_shadow_max_distance = 45.0 if q == 1 else 80.0
-	for g in scenery.grass_nodes:
-		g.visibility_range_end = [28.0, 45.0, 65.0][q]
+	scenery.set_quality(q)
 	if save:
 		settings.save_file()
 

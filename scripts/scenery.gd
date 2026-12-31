@@ -6,6 +6,9 @@ var terrain: WorldTerrain
 var rng := RandomNumberGenerator.new()
 var tree_positions: Array[Vector3] = []
 var grass_nodes: Array[MultiMeshInstance3D] = []
+var bush_nodes: Array[MultiMeshInstance3D] = []
+var near_trees: Array[MultiMeshInstance3D] = []
+var far_trees: Array[MultiMeshInstance3D] = []
 var library := ModelLibrary.new()
 
 const CHUNK := 32.0
@@ -24,7 +27,7 @@ func build(t: WorldTerrain, world_seed: int) -> void:
 		_trees(id, groups[id])
 	_add_trunks(spots)
 	_add_rock_collision(_scatter(library.mesh("rock"), _spots(230, 4.0, -0.6, 0.6), 0.25, 1.5, 0.0, true))
-	_scatter(library.mesh("bush"), _spots(340, 6.0, 1.0, 1.2), 0.6, 1.3, 90.0, false)
+	bush_nodes = _scatter(library.mesh("bush"), _spots(340, 6.0, 1.0, 1.2), 0.6, 1.3, 90.0, false)
 	for n in _scatter(library.mesh("grass"), _spots(9000, 0.0, 0.8, 0.0), 0.65, 1.35, 45.0, false):
 		grass_nodes.append(n)
 	var colors := [Color(0.95, 0.85, 0.35), Color(0.93, 0.93, 0.98), Color(0.72, 0.50, 0.85)]
@@ -42,10 +45,12 @@ func _trees(id: String, spots: Array[Vector3]) -> void:
 	var state := rng.state
 	for node in _scatter(library.mesh(id), spots, 0.75, 1.25, DETAIL_RANGE, true):
 		node.visibility_range_end_margin = 4.0
+		near_trees.append(node)
 	rng.state = state  # Same turn and size for the distant copy.
 	for node in _scatter(library.far_mesh(id), spots, 0.75, 1.25, 0.0, false):
 		node.visibility_range_begin = DETAIL_RANGE
 		node.visibility_range_begin_margin = 4.0
+		far_trees.append(node)
 
 ## Grouped into chunks so far-away ones can be skipped.
 func _scatter(mesh: Mesh, spots: Array[Vector3], smin: float, smax: float, range_end: float, shadows: bool) -> Array[MultiMeshInstance3D]:
@@ -123,3 +128,13 @@ func _add_rock_collision(nodes: Array[MultiMeshInstance3D]) -> void:
 			col.position = node.position + xf.origin + Vector3(0, 0.1 * size, 0)
 			body.add_child(col)
 	add_child(body)
+
+func set_quality(q: int) -> void:
+	for n in grass_nodes:
+		n.visibility_range_end = Tuning.GRASS_RANGE[q]
+	for n in bush_nodes:
+		n.visibility_range_end = Tuning.BUSH_RANGE[q]
+	for n in near_trees:
+		n.visibility_range_end = Tuning.TREE_DETAIL_RANGE[q]
+	for n in far_trees:
+		n.visibility_range_begin = Tuning.TREE_DETAIL_RANGE[q]

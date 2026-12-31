@@ -35,3 +35,9 @@ const NEEDS := {
 ## While following someone the camera looks down at least this steeply (radians).
 const FOLLOW_PITCH := 0.75
 const AUTOSAVE_SECONDS := 30.0
+
+# ---- Graphics presets: Low, Medium, High ----------------------------------
+const RENDER_SCALE := [0.65, 0.85, 1.0]
+const GRASS_RANGE := [22.0, 45.0, 65.0]
+const BUSH_RANGE := [40.0, 90.0, 110.0]
+const TREE_DETAIL_RANGE := [22.0, 48.0, 64.0]

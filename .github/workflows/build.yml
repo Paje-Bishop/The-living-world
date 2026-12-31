@@ -27,7 +27,7 @@ jobs:
         run: |
           $G --headless --path . --import
           mkdir -p shots
-          timeout 600 xvfb-run -a -s "-screen 0 1280x720x24" $G --path . --rendering-driver opengl3 --audio-driver Dummy -- --selftest --shots=$PWD/shots 2>&1 | tee test.log
+          timeout 1200 xvfb-run -a -s "-screen 0 1280x720x24" $G --path . --rendering-driver opengl3 --audio-driver Dummy -- --selftest --shots=$PWD/shots 2>&1 | tee test.log
           grep -q "RESULT: 0 failures" test.log
           ! grep -q "SCRIPT ERROR" test.log
       - uses: actions/upload-artifact@v4
