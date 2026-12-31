@@ -11,6 +11,8 @@ var running := true
 var speed_index := 0
 var selected: PersonView
 var following := false
+var saves := SaveGame.new()
+var _since_save := 0.0
 
 func setup(terrain: WorldTerrain, scenery: Scenery) -> void:
 	navigation.build(terrain, scenery.tree_positions)
@@ -18,12 +20,19 @@ func setup(terrain: WorldTerrain, scenery: Scenery) -> void:
 	var spring := _open_spot(terrain, Vector2(-7, -5))
 	var camp := _open_spot(terrain, Vector2(8, 3))
 	state.add_source("spring-1", spring)
+	var berries := _open_spot(terrain, Vector2(10, -6))
 	# Born so that she turns 25 on the second day.
-	state.add_person("person-1", "Mara", -9124, camp, 58)
+	state.add_person("person-1", "Mara", -9124, camp, 58, 30)
+	state.add_person("person-2", "Ivo", -11415, _open_spot(terrain, Vector2(-9, 7)), 20, 57)
+	state.add_source("berries-1", berries, "food")
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = scenery.library.mesh("spring")
 	mesh.position = Vector3(spring.x, terrain.height_at(spring.x, spring.y), spring.y)
 	add_child(mesh)
+	var bush := MeshInstance3D.new()
+	bush.mesh = scenery.library.mesh("berries")
+	bush.position = Vector3(berries.x, terrain.height_at(berries.x, berries.y), berries.y)
+	add_child(bush)
 	for p in state.people:
 		var view := PersonView.new()
 		add_child(view)
@@ -38,21 +47,46 @@ func _open_spot(terrain: WorldTerrain, near: Vector2) -> Vector2:
 				return at
 	return near
 
+func load_saved() -> bool:
+	var data := saves.read()
+	if data.is_empty() or not state.apply_dict(data):
+		return false
+	for v in views:
+		v.snap()
+	return true
+
+func save(extra := {}) -> void:
+	var data := state.to_dict()
+	data.merge(extra)
+	saves.write(data)
+	_since_save = 0.0
+
+## Autosave is due.
+func wants_save() -> bool:
+	return _since_save > 30.0
+
 func speed() -> float:
 	return SPEEDS[speed_index] if running else 0.0
 
 func _process(delta: float) -> void:
 	# One game minute per real second at normal speed.
 	state.advance(delta * speed())
+	_since_save += delta
 	for v in views:
 		v.refresh(delta * maxf(1.0, speed()), running)
 
+func select_next() -> void:
+	var i := views.find(selected)
+	selected = views[(i + 1) % views.size()]
+	following = true
+
 func describe(v: PersonView) -> String:
 	var p := v.person
-	var lines := ["%s, %d" % [p.name, state.age(p)], String(p.activity).capitalize(), state.thirst_text(p)]
+	var lines := ["%s, %d" % [p.name, state.age(p)], String(p.activity).capitalize(), state.need_text(p)]
 	for i in range(state.events.size() - 1, -1, -1):
-		if state.events[i].person == p.id:
-			lines.append("Last drink: " + state.events[i].when)
+		var e: Dictionary = state.events[i]
+		if e.person == p.id:
+			lines.append("%s: %s" % [String(e.type).capitalize(), WorldState.time_text(e.minute)])
 			break
-	lines.append("F  %s" % ("stop following" if following else "follow"))
+	lines.append("F  %s    N  next person" % ("stop following" if following else "follow"))
 	return "\n".join(lines)

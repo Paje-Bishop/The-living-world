@@ -3,6 +3,7 @@ extends CanvasLayer
 ## Title screen, pause menu, settings and the on-screen hints.
 
 signal incarnate
+signal new_world
 signal god_view
 signal resume
 signal to_title
@@ -20,6 +21,7 @@ var person_card: PanelContainer
 var person_text: Label
 var first_button := {}
 var _return_to: Control
+var _confirm_new := false
 
 func setup(s: Settings) -> void:
 	settings = s
@@ -32,6 +34,7 @@ func setup(s: Settings) -> void:
 		["Incarnate", func(): incarnate.emit()],
 		["God View", func(): god_view.emit()],
 		["Settings", func(): open_settings(title_panel)],
+		["New World", _ask_new_world],
 		["Quit", func(): get_tree().quit()],
 	])
 	pause_panel = _panel(root, "Paused", [
@@ -59,6 +62,18 @@ func setup(s: Settings) -> void:
 	crosshair.text = "•"
 	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	root.add_child(crosshair)
+
+## Two presses, so nobody loses a world by accident.
+func _ask_new_world() -> void:
+	var button := get_viewport().gui_get_focus_owner() as Button
+	if _confirm_new or button == null:
+		new_world.emit()
+		return
+	_confirm_new = true
+	button.text = "Press again to start over"
+	button.focus_exited.connect(func():
+		button.text = "New World"
+		_confirm_new = false, CONNECT_ONE_SHOT)
 
 func _theme() -> Theme:
 	var t := Theme.new()

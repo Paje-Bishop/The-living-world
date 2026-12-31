@@ -63,7 +63,7 @@ func _joint(at: Vector3) -> Node3D:
 
 func _build_figure() -> void:
 	var skin := Color(0.72, 0.52, 0.38)
-	var tunic := Color(0.45, 0.22, 0.18)
+	var tunic := Color(0.45, 0.22, 0.18) if person.id == "person-1" else Color(0.18, 0.30, 0.45)
 	var cloth := Color(0.20, 0.22, 0.28)
 	_part(body, _capsule(0.19, 0.68), Vector3(0, 1.17, 0), tunic)
 	var head := SphereMesh.new()
@@ -81,15 +81,20 @@ func _build_figure() -> void:
 		var arm := _joint(Vector3(side * 0.26, 1.42, 0))
 		_part(arm, _capsule(0.06, 0.66), Vector3(0, -0.29, 0), skin)
 
+## Jump straight to where the world says they are.
+func snap() -> void:
+	position = _spot()
+
 func refresh(delta: float, running: bool) -> void:
 	var target := _spot()
 	var move := target - position
 	position = position.lerp(target, minf(1.0, delta * 8.0))
-	var walking: bool = person.activity in ["walking to water", "going home"]
+	var walking: bool = String(person.activity).begins_with("walking") or person.activity == "going home"
+	var busy: bool = person.activity in ["drinking", "eating"]
 	if walking and Vector2(move.x, move.z).length() > 0.02:
 		body.rotation.y = lerp_angle(body.rotation.y, atan2(-move.x, -move.z), minf(1.0, delta * 8.0))
 	if animation != null:
-		var clip := "walk" if walking else ("drink" if person.activity == "drinking" else "idle")
+		var clip := "walk" if walking else (("drink" if person.activity == "drinking" else "eat") if busy else "idle")
 		if animation.has_animation(clip) and animation.current_animation != clip:
 			animation.play(clip)
 		return
@@ -98,4 +103,4 @@ func refresh(delta: float, running: bool) -> void:
 	var swing := sin(_phase) * 0.55 if walking else 0.0
 	for i in _limbs.size():
 		_limbs[i].rotation.x = swing * (1.0 if i % 3 == 0 else -1.0)
-	body.rotation.x = lerpf(body.rotation.x, -0.5 if person.activity == "drinking" else 0.0, minf(1.0, delta * 5.0))
+	body.rotation.x = lerpf(body.rotation.x, -0.5 if busy else 0.0, minf(1.0, delta * 5.0))

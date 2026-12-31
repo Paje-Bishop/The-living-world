@@ -27,6 +27,8 @@ func _ready() -> void:
 	if testing:
 		settings.path = "user://selftest_settings.cfg"
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(settings.path))
+		for suffix in ["", ".bak", ".old", ".tmp"]:
+			DirAccess.remove_absolute("user://selftest_world.json" + suffix)
 	settings.load_file()
 	_make_inputs()
 	_make_sky_and_light()
@@ -47,6 +49,9 @@ func _ready() -> void:
 	life = Life.new()
 	add_child(life)
 	life.setup(terrain, scenery)
+	if testing:
+		life.saves.path = "user://selftest_world.json"
+	load_world()
 	for part in [terrain, scenery, player, god, life]:
 		part.process_mode = Node.PROCESS_MODE_PAUSABLE
 	ui = GameUI.new()
@@ -57,6 +62,7 @@ func _ready() -> void:
 	ui.resume.connect(func(): set_mode(paused_from))
 	ui.to_title.connect(set_mode.bind(Mode.TITLE))
 	ui.settings_changed.connect(apply_settings)
+	ui.new_world.connect(start_over)
 	apply_settings(false)
 	set_mode(Mode.TITLE)
 	if testing:
@@ -68,7 +74,7 @@ func _make_inputs() -> void:
 		"look_left": [KEY_LEFT], "look_right": [KEY_RIGHT], "look_up": [KEY_UP], "look_down": [KEY_DOWN],
 		"run": [KEY_SHIFT], "jump": [KEY_SPACE], "switch_view": [KEY_TAB, KEY_G], "pause": [KEY_ESCAPE],
 		"zoom_in": [KEY_E, KEY_EQUAL], "zoom_out": [KEY_Q, KEY_MINUS],
-		"time_stop": [KEY_T], "time_step": [KEY_Y], "time_slower": [KEY_BRACKETLEFT], "time_faster": [KEY_BRACKETRIGHT], "follow": [KEY_F],
+		"time_stop": [KEY_T], "time_step": [KEY_Y], "time_slower": [KEY_BRACKETLEFT], "time_faster": [KEY_BRACKETRIGHT], "follow": [KEY_F], "next_person": [KEY_N],
 	}
 	for action in keys:
 		if InputMap.has_action(action):
@@ -155,7 +161,32 @@ func apply_settings(save := true) -> void:
 	if save:
 		settings.save_file()
 
+func load_world() -> void:
+	if not life.load_saved():
+		return
+	var data := life.saves.read()
+	if data.get("player") is Dictionary:
+		var you: Dictionary = data.player
+		player.position = Vector3(you.x, you.y, you.z)
+		player.yaw = you.yaw
+		player.pitch = you.pitch
+		player._apply_look()
+
+func save_world() -> void:
+	life.save({"player": {"x": player.position.x, "y": player.position.y, "z": player.position.z, "yaw": player.yaw, "pitch": player.pitch}})
+
+func start_over() -> void:
+	life.saves.retire()
+	get_tree().reload_current_scene()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and life != null:
+		save_world()
+
 func set_mode(next: Mode) -> void:
+	# Leaving play is a good moment to save.
+	if (mode == Mode.WALK or mode == Mode.GOD) and next != Mode.WALK and next != Mode.GOD:
+		save_world()
 	mode = next
 	get_tree().paused = mode == Mode.PAUSED
 	player.active = mode == Mode.WALK
@@ -189,8 +220,11 @@ func _process(delta: float) -> void:
 		god.yaw += delta * 0.04
 	if life.following and life.selected != null and mode == Mode.GOD:
 		god.focus = life.selected.position
+		god.pitch = maxf(god.pitch, 0.75)  # look down over the treetops
 	_light_for_time()
 	_show_status()
+	if (mode == Mode.WALK or mode == Mode.GOD) and life.wants_save():
+		save_world()
 
 func _light_for_time() -> void:
 	var hour := fmod(life.state.minute + life.state.partial(), 1440.0) / 60.0
@@ -240,6 +274,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			life.following = true
 		else:
 			life.following = not life.following
+	elif mode == Mode.GOD and event.is_action_pressed("next_person"):
+		life.select_next()
 	elif event.is_action_pressed("pause") and ui.settings_panel.visible:
 		ui.close_settings()
 	elif event.is_action_pressed("pause"):

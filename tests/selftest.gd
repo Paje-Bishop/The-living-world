@@ -163,6 +163,64 @@ func _check_life() -> void:
 	life.selected = null
 	await tap(KEY_TAB)
 
+## Hunger, a second person, and a world that survives closing the game.
+func _check_food_and_saving() -> void:
+	var life: Life = main.life
+	check(life.views.size() == 2 and life.state.people[1].name == "Ivo", "two people share the world")
+	var w := WorldState.new()
+	w.add_source("w", Vector2(5, 0))
+	w.add_source("f", Vector2(-5, 0), "food")
+	var p := w.add_person("p", "Test", 0, Vector2.ZERO, 65, 70)
+	w.advance(60)
+	var kinds := w.events.map(func(e): return e.type)
+	check(kinds == ["drank", "ate"], "someone thirsty and hungry drinks first, then eats %s" % str(kinds))
+
+	# The real people, left to themselves.
+	life.state.people[1].hunger = 80
+	var seen := func(): return life.state.events.any(func(e): return e.person == "person-2" and e.type == "ate")
+	for i in 120:
+		if seen.call():
+			break
+		life.state.advance(1)
+	check(seen.call(), "Ivo finds the berries and eats")
+
+	var copy := WorldState.new()
+	copy.add_person("p", "Test", 0, Vector2.ZERO, 0)
+	var text := JSON.stringify(w.to_dict())
+	check(copy.apply_dict(JSON.parse_string(text)) and JSON.stringify(copy.to_dict()) == text, "a saved world loads back exactly")
+	check(not copy.apply_dict({"version": 99}) and copy.minute == w.minute, "an unknown save is refused, not half-loaded")
+
+	await tap(KEY_ESCAPE)
+	var minute: int = life.state.minute
+	var spot: Vector3 = main.player.position
+	check(life.saves.read().get("minute", 0) == minute, "pausing saves the world")
+	life.state.minute += 500
+	main.player.position += Vector3(3, 0, 0)
+	main.load_world()
+	check(life.state.minute == minute and main.player.position.distance_to(spot) < 0.01, "loading restores the time and where you stood")
+	main.save_world()
+	var broken := FileAccess.open(life.saves.path, FileAccess.WRITE)
+	broken.store_string("{ not a save")
+	broken.close()
+	check(life.saves.read().get("minute", 0) == minute, "a damaged save falls back to the backup")
+	await tap(KEY_ESCAPE)
+
+	await tap(KEY_TAB)
+	await tap(KEY_N)
+	await tap(KEY_N)
+	life.speed_index = 0
+	main.god.focus = life.views[1].position
+	life.following = false
+	life.selected = life.views[1]
+	main.god.focus = Vector3((life.state.sources[1].position as Vector2).x, 0, (life.state.sources[1].position as Vector2).y)
+	main.god.distance = 12.0
+	main.god.pitch = 0.95
+	life.state.minute = 12 * 60
+	await frames(30)
+	await shot("11_berries")
+	main.god.distance = 45.0
+	await tap(KEY_TAB)
+
 func _run() -> void:
 	await frames(30)
 	var player: Player = main.player
@@ -237,6 +295,7 @@ func _run() -> void:
 	check(main.mode == main.Mode.WALK, "Esc resumes")
 	await _check_review_bugs()
 	await _check_life()
+	await _check_food_and_saving()
 	main.settings.quality = 1
 	main.apply_settings(false)
 

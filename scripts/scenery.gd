@@ -14,7 +14,7 @@ const DETAIL_RANGE := 48.0
 func build(t: WorldTerrain, world_seed: int) -> void:
 	terrain = t
 	rng.seed = world_seed
-	var spots := _spots(430, 9.0, 0.9, 2.8)
+	var spots := _spots(430, 17.0, 0.9, 2.8)
 	tree_positions = spots
 	var groups := {"pine": [] as Array[Vector3], "oak": [] as Array[Vector3], "birch": [] as Array[Vector3]}
 	for i in spots.size():

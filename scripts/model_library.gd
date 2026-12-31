@@ -85,6 +85,7 @@ func _builtin(id: String) -> Mesh:
 		"grass": return _grass()
 		"flower": return _flower()
 		"spring": return _spring()
+		"berries": return _berries()
 	push_warning("Unknown model " + id)
 	return BoxMesh.new()
 
@@ -270,6 +271,24 @@ func _spring() -> ArrayMesh:
 	mat.roughness = 0.05
 	mat.metallic = 0.3
 	mesh.surface_set_material(1, mat)
+	return mesh
+
+func _berries() -> ArrayMesh:
+	var mesh := (_bush() as ArrayMesh)
+	var st := _start()
+	var ball := SphereMesh.new()
+	ball.radius = 0.055
+	ball.height = 0.11
+	ball.radial_segments = 6
+	ball.rings = 3
+	for i in 45:
+		var dir := Vector3(_rng.randfn(), absf(_rng.randfn()), _rng.randfn()).normalized()
+		st.append_from(ball, 0, Transform3D(Basis(), Vector3(0, 0.34, 0) + dir * Vector3(0.78, 0.62, 0.78)))
+	st.commit(mesh)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.75, 0.05, 0.12)
+	mat.roughness = 0.35
+	mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
 	return mesh
 
 func _flower() -> ArrayMesh:
