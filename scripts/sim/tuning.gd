@@ -1,0 +1,37 @@
+class_name Tuning
+extends RefCounted
+## Every number that decides how the world feels, in one place.
+## These are agent defaults until Claude and ChatGPT have reviewed them together.
+
+# ---- Time ---------------------------------------------------------------
+const START_MINUTE := 8 * 60
+## At x1, one real second is this many game minutes (so a day lasts 24 real minutes).
+const MINUTES_PER_SECOND := 1.0
+## Speeds offered by the time controls.
+const SPEEDS := [1.0, 5.0, 20.0]
+## Hours, 24-hour clock.
+const SUNRISE := 5.5
+const SUNSET := 20.0
+
+# ---- Light --------------------------------------------------------------
+const NIGHT_LIGHT := 0.55
+const DAY_LIGHT := 1.45
+const NIGHT_AMBIENT := 1.5
+const DAY_AMBIENT := 1.05
+
+# ---- People -------------------------------------------------------------
+const WALK_SPEED := 1.6  # metres per game minute
+const REACH := 1.8  # metres from a spring or bush to use it
+## Each need grows over time and is met at one kind of place. Order is priority.
+## "every" is game minutes per point, "at" is when they go, "minutes" is how long meeting it takes.
+const NEEDS := {
+	"thirst": {"every": 10, "at": 60, "relief": 45, "minutes": 3, "place": "water", "going": "walking to water",
+		"doing": "drinking", "searching": "looking for water", "done": "drank"},
+	"hunger": {"every": 20, "at": 60, "relief": 50, "minutes": 10, "place": "food", "going": "walking to food",
+		"doing": "eating", "searching": "looking for food", "done": "ate"},
+}
+
+# ---- Camera and saving ----------------------------------------------------
+## While following someone the camera looks down at least this steeply (radians).
+const FOLLOW_PITCH := 0.75
+const AUTOSAVE_SECONDS := 30.0

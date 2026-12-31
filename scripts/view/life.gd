@@ -2,12 +2,14 @@ class_name Life
 extends Node3D
 ## Joins the world state to the scene: runs time and draws the people and the spring.
 
-const SPEEDS := [1.0, 5.0, 20.0]
+const SPEEDS := Tuning.SPEEDS
 
 var state := WorldState.new()
 var views: Array[PersonView] = []
 var navigation := Navigation.new()
 var running := true
+## True on the title screen: the world waits until you are in it.
+var held := false
 var speed_index := 0
 var selected: PersonView
 var following := false
@@ -63,17 +65,17 @@ func save(extra := {}) -> void:
 
 ## Autosave is due.
 func wants_save() -> bool:
-	return _since_save > 30.0
+	return _since_save > Tuning.AUTOSAVE_SECONDS
 
 func speed() -> float:
 	return SPEEDS[speed_index] if running else 0.0
 
 func _process(delta: float) -> void:
-	# One game minute per real second at normal speed.
-	state.advance(delta * speed())
+	var pace := 0.0 if held else speed()
+	state.advance(delta * pace * Tuning.MINUTES_PER_SECOND)
 	_since_save += delta
 	for v in views:
-		v.refresh(delta * maxf(1.0, speed()), running)
+		v.refresh(delta * maxf(1.0, pace), running and not held)
 
 func select_next() -> void:
 	var i := views.find(selected)
@@ -88,5 +90,5 @@ func describe(v: PersonView) -> String:
 		if e.person == p.id:
 			lines.append("%s: %s" % [String(e.type).capitalize(), WorldState.time_text(e.minute)])
 			break
-	lines.append("F  %s    N  next person" % ("stop following" if following else "follow"))
+	lines.append("N  next person")
 	return "\n".join(lines)

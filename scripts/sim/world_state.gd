@@ -4,21 +4,13 @@ extends RefCounted
 ## No nodes, meshes or cameras in here, so graphics can be replaced without touching it.
 
 const SAVE_VERSION := 1
-const START_MINUTE := 8 * 60
+const START_MINUTE := Tuning.START_MINUTE
 const MINUTES_PER_DAY := 1440
 const DAYS_PER_YEAR := 365
-const REACH := 1.8
-const WALK_SPEED := 1.6  # metres per game minute
+const REACH := Tuning.REACH
+const WALK_SPEED := Tuning.WALK_SPEED
 const MAX_EVENTS := 500
-
-## Each need grows over time and is met at one kind of place. Order is priority.
-## "every" is game minutes per point, "minutes" is how long meeting it takes.
-const NEEDS := {
-	"thirst": {"every": 10, "at": 60, "relief": 45, "minutes": 3, "place": "water", "going": "walking to water",
-		"doing": "drinking", "searching": "looking for water", "done": "drank"},
-	"hunger": {"every": 20, "at": 60, "relief": 50, "minutes": 10, "place": "food", "going": "walking to food",
-		"doing": "eating", "searching": "looking for food", "done": "ate"},
-}
+const NEEDS := Tuning.NEEDS
 
 var minute := START_MINUTE
 var people: Array[Dictionary] = []
@@ -44,7 +36,7 @@ func age(person: Dictionary) -> int:
 
 func add_person(id: String, person_name: String, birth_day: int, position: Vector2, thirst: int, hunger := 0) -> Dictionary:
 	var p := {"id": id, "name": person_name, "birth_day": birth_day, "position": position, "thirst": thirst,
-		"hunger": hunger, "activity": "idle", "need": "", "path": PackedVector2Array(), "timer": 0, "home": position}
+		"hunger": hunger, "activity": "idle", "need": "", "target": "", "path": PackedVector2Array(), "timer": 0, "home": position}
 	people.append(p)
 	return p
 
@@ -86,23 +78,46 @@ func _live(p: Dictionary) -> void:
 		if p.activity == "going home":
 			_walk(p)
 
-func _nearest(p: Dictionary, place: String) -> Dictionary:
-	var best := {}
+func _source(id: String) -> Dictionary:
 	for s in sources:
-		if s.available and s.place == place and (best.is_empty() or p.position.distance_to(s.position) < p.position.distance_to(best.position)):
-			best = s
-	return best
+		if s.id == id:
+			return s
+	return {}
 
+## The thing being used must be the one they set out for: still there and in reach.
+func _can_use(p: Dictionary) -> bool:
+	var s := _source(p.target)
+	return not s.is_empty() and s.available and p.position.distance_to(s.position) <= REACH
+
+## Head for the source with the shortest way to it. Ones with no way there are passed over.
 func _seek(p: Dictionary, key: String) -> bool:
-	var s := _nearest(p, NEEDS[key].place)
-	if not s.is_empty():
+	var best_path := PackedVector2Array()
+	var best_length := INF
+	var best_id := ""
+	for s in sources:
+		if not s.available or s.place != NEEDS[key].place:
+			continue
 		var path: PackedVector2Array = find_path.call(p.position, s.position)
-		if not path.is_empty():
-			p.path = path
-			p.need = key
-			p.activity = NEEDS[key].going
-			return true
+		if path.is_empty():
+			continue
+		var length := 0.0
+		var from: Vector2 = p.position
+		for point in path:
+			length += from.distance_to(point)
+			from = point
+		# Equal distances go to the lower id, so the same world always plays the same way.
+		if length < best_length or (is_equal_approx(length, best_length) and s.id < best_id):
+			best_path = path
+			best_length = length
+			best_id = s.id
+	if best_id != "":
+		p.path = best_path
+		p.need = key
+		p.target = best_id
+		p.activity = NEEDS[key].going
+		return true
 	p.need = ""
+	p.target = ""
 	p.activity = NEEDS[key].searching
 	return false
 
@@ -121,27 +136,30 @@ func _walk(p: Dictionary) -> void:
 			p.activity = "idle"
 		return
 	var need: Dictionary = NEEDS[p.need]
-	var s := _nearest(p, need.place)
-	if not s.is_empty() and p.position.distance_to(s.position) <= REACH:
+	var s := _source(p.target)
+	if _can_use(p):
 		p.path = PackedVector2Array()
 		p.activity = need.doing
 		p.timer = need.minutes
-	elif s.is_empty() or path.is_empty():
+	elif s.is_empty() or not s.available or path.is_empty():
 		p.path = PackedVector2Array()
 		p.activity = need.searching
 		p.need = ""
+		p.target = ""
 
 func _finish(p: Dictionary) -> void:
 	var key: String = p.need
 	var need: Dictionary = NEEDS[key]
-	var s := _nearest(p, need.place)
+	var usable := _can_use(p)
+	var source_id: String = p.target
 	p.need = ""
-	if s.is_empty() or p.position.distance_to(s.position) > REACH:
+	p.target = ""
+	if not usable:
 		p.activity = need.searching
 		return
 	var before: int = p[key]
 	p[key] = maxi(0, before - int(need.relief))
-	events.append({"minute": minute, "person": p.id, "type": need.done, "source": s.id, "before": before, "after": p[key]})
+	events.append({"minute": minute, "person": p.id, "type": need.done, "source": source_id, "before": before, "after": p[key]})
 	if events.size() > MAX_EVENTS:
 		events.remove_at(0)
 	p.path = find_path.call(p.position, p.home)
@@ -181,6 +199,7 @@ func apply_dict(data: Variant) -> bool:
 			p.home = Vector2(entry.get("home_x", p.home.x), entry.get("home_z", p.home.y))
 			p.activity = "idle"
 			p.need = ""
+			p.target = ""
 			p.path = PackedVector2Array()
 	events.clear()
 	for e in data.get("events", []):

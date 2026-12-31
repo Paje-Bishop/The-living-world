@@ -15,6 +15,10 @@ Download `TheLivingWorld-mac.zip` from the latest release, unzip it, right-click
 
 Tab (or G) switches view. Esc pauses.
 
+In God View, buttons at the top pause, step and change the speed of time. Click a person for their card, with Follow and Close buttons. Moving the camera yourself stops following.
+
+The numbers that decide how the world feels (day length, needs, walk speed, light) are in `scripts/sim/tuning.gd`.
+
 ## Testing
 `godot --path . -- --selftest --shots=/some/folder` plays through the game, reports PASS/FAIL and saves screenshots.
 Every push runs this, builds the Mac app and checks it on an Intel Mac runner. A release is published only if all pass.

@@ -97,6 +97,78 @@ func _check_review_bugs() -> void:
 	await frames(3)
 	await tap(KEY_TAB)
 
+## A real mouse click in the middle of an on-screen button.
+func click(button: Button) -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.position = button.get_global_rect().get_center()
+		e.global_position = e.position
+		e.pressed = down
+		get_viewport().push_input(e, true)
+		await frames(3)
+
+## What ChatGPT found in Build 3, and the on-screen controls.
+func _check_build_3_findings() -> void:
+	var life: Life = main.life
+	# Two springs: the nearer one has no way to it.
+	var w := WorldState.new()
+	w.add_source("near", Vector2(5, 0))
+	w.add_source("far", Vector2(-12, 0))
+	w.find_path = func(from: Vector2, to: Vector2) -> PackedVector2Array:
+		return PackedVector2Array() if to.x > 0 else PackedVector2Array([from, to])
+	w.add_person("p", "Test", 0, Vector2.ZERO, 70)
+	w.advance(30)
+	check(w.events.size() == 1 and w.events[0].source == "far", "an unreachable spring does not block a reachable one")
+
+	# Both in reach; the one being used disappears mid-drink.
+	var d := WorldState.new()
+	var first := d.add_source("a", Vector2(0.5, 0))
+	d.add_source("b", Vector2(1.5, 0))
+	var p := d.add_person("p", "Test", 0, Vector2.ZERO, 70)
+	for i in 10:
+		d.step()
+		if p.activity == "drinking":
+			break
+	first.available = false
+	for i in 3:
+		d.step()
+	check(p.activity != "drinking" and d.events.is_empty(), "losing the spring mid-drink cancels that drink")
+	d.advance(20)
+	check(d.events.size() == 1 and d.events[0].source == "b", "they then drink from the other one, as a new action")
+
+	await tap(KEY_TAB)
+	await click(main.ui.play_button)
+	var minute := life.state.minute
+	await frames(90)
+	check(not life.running and life.state.minute == minute, "clicking Pause stops time")
+	await click(main.ui.step_button)
+	check(life.state.minute == minute + 1, "clicking Step moves one minute")
+	await click(main.ui.faster_button)
+	check(life.speed_index == 1, "clicking Faster speeds up time")
+	await click(main.ui.slower_button)
+	await click(main.ui.play_button)
+	check(life.running and life.speed_index == 0, "clicking Slower and Play restores normal time")
+
+	await tap(KEY_F)
+	check(life.following, "F starts following")
+	await hold(KEY_D, 30)
+	var focus: Vector3 = main.god.focus
+	await frames(30)
+	check(not life.following and main.god.focus.distance_to(focus) < 0.01 and focus.distance_to(life.selected.position) > 2.0,
+		"panning lets go of the person and the camera stays put")
+	await click(main.ui.follow_button)
+	check(life.following, "clicking Follow follows again")
+	await shot("12_controls")
+	await click(main.ui.close_button)
+	check(life.selected == null and not life.following, "clicking Close puts the card away")
+	await tap(KEY_F)
+	await tap(KEY_TAB)
+	check(not life.following, "going back to your body ends the follow")
+	life.selected = null
+
 ## Time, age, thirst and drinking.
 func _check_life() -> void:
 	var w := WorldState.new()
@@ -227,6 +299,12 @@ func _run() -> void:
 	var terrain: WorldTerrain = main.terrain
 	check(main.mode == main.Mode.TITLE and main.ui.title_panel.visible, "title screen shows on launch")
 	await shot("1_title")
+	var waiting: int = main.life.state.minute
+	await frames(150)
+	main.ui.open_settings(main.ui.title_panel)
+	await frames(150)
+	check(main.life.state.minute == waiting, "the world waits while you are on the title screen and its settings")
+	main.ui.show_only(main.ui.title_panel)
 
 	main.ui.first_button[main.ui.title_panel].pressed.emit()
 	await frames(60)
@@ -236,6 +314,14 @@ func _run() -> void:
 	print("WALK VIEW draw calls %d, triangles %d" % [
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
+	main.settings.quality = 0
+	main.apply_settings(false)
+	await frames(10)
+	print("LOW QUALITY WALK VIEW draw calls %d, triangles %d" % [
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
+	main.settings.quality = 1
+	main.apply_settings(false)
 	_check_model_swapping()
 	var home := player.position
 	var tree: Vector3 = main.scenery.tree_positions[0]
@@ -296,6 +382,7 @@ func _run() -> void:
 	await _check_review_bugs()
 	await _check_life()
 	await _check_food_and_saving()
+	await _check_build_3_findings()
 	main.settings.quality = 1
 	main.apply_settings(false)
 

@@ -63,6 +63,13 @@ func _ready() -> void:
 	ui.to_title.connect(set_mode.bind(Mode.TITLE))
 	ui.settings_changed.connect(apply_settings)
 	ui.new_world.connect(start_over)
+	ui.time_toggle.connect(toggle_time)
+	ui.time_step.connect(step_time)
+	ui.time_speed.connect(change_speed)
+	ui.follow.connect(toggle_follow)
+	ui.close_person.connect(func():
+		life.selected = null
+		life.following = false)
 	apply_settings(false)
 	set_mode(Mode.TITLE)
 	if testing:
@@ -189,6 +196,9 @@ func set_mode(next: Mode) -> void:
 		save_world()
 	mode = next
 	get_tree().paused = mode == Mode.PAUSED
+	life.held = mode == Mode.TITLE
+	if mode == Mode.WALK:
+		life.following = false
 	player.active = mode == Mode.WALK
 	god.active = mode == Mode.GOD
 	var from_above := mode == Mode.GOD or mode == Mode.TITLE or (mode == Mode.PAUSED and paused_from == Mode.GOD)
@@ -218,9 +228,12 @@ func set_mode(next: Mode) -> void:
 func _process(delta: float) -> void:
 	if mode == Mode.TITLE:
 		god.yaw += delta * 0.04
+	# Moving the camera yourself lets go of whoever you were following.
+	if mode == Mode.GOD and Input.get_vector("left", "right", "forward", "back") != Vector2.ZERO:
+		life.following = false
 	if life.following and life.selected != null and mode == Mode.GOD:
 		god.focus = life.selected.position
-		god.pitch = maxf(god.pitch, 0.75)  # look down over the treetops
+		god.pitch = maxf(god.pitch, Tuning.FOLLOW_PITCH)  # look down over the treetops
 	_light_for_time()
 	_show_status()
 	if (mode == Mode.WALK or mode == Mode.GOD) and life.wants_save():
@@ -228,15 +241,15 @@ func _process(delta: float) -> void:
 
 func _light_for_time() -> void:
 	var hour := fmod(life.state.minute + life.state.partial(), 1440.0) / 60.0
-	var height := sin((hour - 5.5) / 14.5 * PI)  # sunrise 05:30, sunset 20:00
+	var height := sin((hour - Tuning.SUNRISE) / (Tuning.SUNSET - Tuning.SUNRISE) * PI)
 	var daylight := smoothstep(-0.25, 0.25, height)
 	var up := clampf(height, 0.0, 1.0)
 	# At night the same light stands in for the moon.
 	sun.rotation_degrees = Vector3(-lerpf(12.0, 55.0, up) if height > -0.1 else -40.0, 38.0 + (hour - 9.0) * 8.0, 0)
 	sun.light_color = Color(0.55, 0.65, 0.95).lerp(Color(1.0, 0.62, 0.38).lerp(Color(1.0, 0.91, 0.76), smoothstep(0.0, 0.45, height)), daylight)
-	sun.light_energy = lerpf(0.55, 1.45, daylight)
+	sun.light_energy = lerpf(Tuning.NIGHT_LIGHT, Tuning.DAY_LIGHT, daylight)
 	environment.ambient_light_color = Color(0.34, 0.44, 0.75).lerp(Color(0.60, 0.70, 0.85), daylight)
-	environment.ambient_light_energy = lerpf(1.5, 1.05, daylight)
+	environment.ambient_light_energy = lerpf(Tuning.NIGHT_AMBIENT, Tuning.DAY_AMBIENT, daylight)
 	environment.fog_light_color = Color(0.05, 0.08, 0.15).lerp(Color(0.72, 0.81, 0.88), daylight)
 	sky_material.set_shader_parameter("daylight", daylight)
 	water_material.set_shader_parameter("daylight", daylight)
@@ -249,6 +262,30 @@ func _show_status() -> void:
 	ui.person_card.visible = mode == Mode.GOD and life.selected != null
 	if ui.person_card.visible:
 		ui.person_text.text = life.describe(life.selected)
+		ui.follow_button.text = "Stop following (F)" if life.following else "Follow (F)"
+	# The mouse is busy looking around on foot, so buttons only appear from above.
+	ui.time_bar.visible = mode == Mode.GOD
+	ui.play_button.text = "Pause" if life.running else "Play"
+	ui.step_button.disabled = life.running
+	ui.slower_button.disabled = life.speed_index == 0
+	ui.faster_button.disabled = life.speed_index == Life.SPEEDS.size() - 1
+
+func toggle_time() -> void:
+	life.running = not life.running
+
+func step_time() -> void:
+	if not life.running:
+		life.state.step()
+
+func change_speed(by: int) -> void:
+	life.speed_index = clampi(life.speed_index + by, 0, Life.SPEEDS.size() - 1)
+
+func toggle_follow() -> void:
+	if life.selected == null and not life.views.is_empty():
+		life.selected = life.views[0]
+		life.following = true
+	else:
+		life.following = not life.following
 
 ## The person drawn nearest the clicked point, if any is close.
 func person_at(screen: Vector2) -> PersonView:
@@ -261,19 +298,15 @@ func person_at(screen: Vector2) -> PersonView:
 func _unhandled_input(event: InputEvent) -> void:
 	var playing := mode == Mode.WALK or mode == Mode.GOD
 	if playing and event.is_action_pressed("time_stop"):
-		life.running = not life.running
-	elif playing and event.is_action_pressed("time_step") and not life.running:
-		life.state.step()
+		toggle_time()
+	elif playing and event.is_action_pressed("time_step"):
+		step_time()
 	elif playing and event.is_action_pressed("time_faster"):
-		life.speed_index = mini(life.speed_index + 1, Life.SPEEDS.size() - 1)
+		change_speed(1)
 	elif playing and event.is_action_pressed("time_slower"):
-		life.speed_index = maxi(life.speed_index - 1, 0)
+		change_speed(-1)
 	elif mode == Mode.GOD and event.is_action_pressed("follow"):
-		if life.selected == null and not life.views.is_empty():
-			life.selected = life.views[0]
-			life.following = true
-		else:
-			life.following = not life.following
+		toggle_follow()
 	elif mode == Mode.GOD and event.is_action_pressed("next_person"):
 		life.select_next()
 	elif event.is_action_pressed("pause") and ui.settings_panel.visible:

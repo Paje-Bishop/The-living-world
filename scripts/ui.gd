@@ -8,6 +8,11 @@ signal god_view
 signal resume
 signal to_title
 signal settings_changed
+signal time_toggle
+signal time_step
+signal time_speed(by: int)
+signal follow
+signal close_person
 
 var settings: Settings
 var title_panel: Control
@@ -20,6 +25,13 @@ var clock: Label
 var person_card: PanelContainer
 var person_text: Label
 var first_button := {}
+var time_bar: HBoxContainer
+var play_button: Button
+var step_button: Button
+var slower_button: Button
+var faster_button: Button
+var follow_button: Button
+var close_button: Button
 var _return_to: Control
 var _confirm_new := false
 
@@ -56,12 +68,34 @@ func setup(s: Settings) -> void:
 	person_card.position = Vector2(14, 48)
 	person_card.visible = false
 	root.add_child(person_card)
+	var card := VBoxContainer.new()
+	person_card.add_child(card)
 	person_text = Label.new()
-	person_card.add_child(person_text)
+	card.add_child(person_text)
+	follow_button = _mouse_button(card, "Follow (F)", func(): follow.emit())
+	close_button = _mouse_button(card, "Close", func(): close_person.emit())
+	time_bar = HBoxContainer.new()
+	time_bar.add_theme_constant_override("separation", 8)
+	time_bar.visible = false
+	root.add_child(time_bar)
+	play_button = _mouse_button(time_bar, "Pause", func(): time_toggle.emit())
+	play_button.custom_minimum_size.x = 90
+	step_button = _mouse_button(time_bar, "Step", func(): time_step.emit())
+	slower_button = _mouse_button(time_bar, "Slower", func(): time_speed.emit(-1))
+	faster_button = _mouse_button(time_bar, "Faster", func(): time_speed.emit(1))
+	time_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 10)
+	time_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	crosshair = Label.new()
 	crosshair.text = "•"
 	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	root.add_child(crosshair)
+
+## For controls used during play: they never take the keyboard, so Space and arrows still play.
+func _mouse_button(parent: Control, text: String, action: Callable) -> Button:
+	var b := _button(parent, text, action)
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 16)
+	return b
 
 ## Two presses, so nobody loses a world by accident.
 func _ask_new_world() -> void:
