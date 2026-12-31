@@ -53,16 +53,12 @@ func steepness_at(x: float, z: float) -> float:
 	var dz := height_at(x, z + 1.0) - height_at(x, z - 1.0)
 	return Vector2(dx, dz).length() * 0.5
 
-func _color_at(x: float, z: float) -> Color:
+## How much sand (r), rock (g) and high stone (b) covers this spot. The rest is grass.
+func _blend_at(x: float, z: float) -> Color:
 	var h := height_at(x, z)
-	var n := _detail.get_noise_2d(x * 1.7, z * 1.7)
-	var grass := Color(0.27, 0.45, 0.16).lerp(Color(0.47, 0.57, 0.21), clampf(n + 0.5, 0.0, 1.0))
-	var sand := Color(0.76, 0.68, 0.47)
-	var rock := Color(0.46, 0.43, 0.40)
-	var c := sand.lerp(grass, smoothstep(0.35, 1.1, h))
-	c = c.lerp(rock, smoothstep(0.55, 1.0, steepness_at(x, z)))
-	c = c.lerp(rock.lightened(0.25), smoothstep(12.0, 17.0, h))
-	return c
+	var sand := 1.0 - smoothstep(0.3, 1.2, h)
+	var rock := smoothstep(0.5, 0.95, steepness_at(x, z))
+	return Color(sand, rock, smoothstep(11.0, 16.0, h))
 
 func _build_mesh() -> void:
 	var st := SurfaceTool.new()
@@ -71,7 +67,7 @@ func _build_mesh() -> void:
 		for x in SIZE + 1:
 			var wx := x - HALF
 			var wz := z - HALF
-			st.set_color(_color_at(wx, wz))
+			st.set_color(_blend_at(wx, wz))
 			st.add_vertex(Vector3(wx, heights[z * (SIZE + 1) + x], wz))
 	for z in SIZE:
 		for x in SIZE:
@@ -79,10 +75,10 @@ func _build_mesh() -> void:
 			for k in [i, i + 1, i + SIZE + 1, i + 1, i + SIZE + 2, i + SIZE + 1]:
 				st.add_index(k)
 	st.generate_normals()
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = 1.0
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/terrain.gdshader")
+	for n in ["ground_grass", "ground_grass_normal", "ground_sand", "rock", "rock_normal"]:
+		mat.set_shader_parameter(n, load("res://assets/textures/%s.jpg" % n))
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = mat
@@ -98,3 +94,9 @@ func _build_collision() -> void:
 	col.shape = shape
 	body.add_child(col)
 	add_child(body)
+
+## Ground height as an image, so the water knows how deep it is.
+func height_texture() -> ImageTexture:
+	var img := Image.create_from_data(SIZE + 1, SIZE + 1, false, Image.FORMAT_RF, heights.to_byte_array())
+	img.convert(Image.FORMAT_RH)
+	return ImageTexture.create_from_image(img)

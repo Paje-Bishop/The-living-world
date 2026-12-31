@@ -51,6 +51,24 @@ func shot(label: String) -> void:
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(shots.path_join(label + ".png"))
 
+## Drop a file in, and the library must use it in place of the built-in model.
+func _check_model_swapping() -> void:
+	var box := MeshInstance3D.new()
+	box.mesh = BoxMesh.new()
+	box.position.y = 0.5
+	var scene := PackedScene.new()
+	scene.pack(box)
+	box.free()
+	DirAccess.make_dir_recursive_absolute("user://swaptest")
+	ResourceSaver.save(scene, "user://swaptest/pine.tscn")
+	var library := ModelLibrary.new()
+	library.folder = "user://swaptest"
+	var swapped := library.mesh("pine")
+	check(library.has_override("pine") and absf(swapped.get_aabb().position.y) < 0.01 and absf(swapped.get_aabb().size.y - 1.0) < 0.01, "a model file replaces the built-in model")
+	check(library.far_mesh("pine") == swapped, "the swapped model is also used in the distance")
+	check(library.mesh("oak").get_surface_count() == 2, "models without a file stay built-in")
+	DirAccess.remove_absolute("user://swaptest/pine.tscn")
+
 func _run() -> void:
 	await frames(30)
 	var player: Player = main.player
@@ -63,6 +81,23 @@ func _run() -> void:
 	check(main.mode == main.Mode.WALK and player.camera.current, "Incarnate puts you in first person")
 	check(player.is_on_floor(), "you stand on the ground")
 	await shot("2_walk")
+	print("WALK VIEW draw calls %d, triangles %d" % [
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
+	_check_model_swapping()
+	var home := player.position
+	var tree: Vector3 = main.scenery.tree_positions[0]
+	for t: Vector3 in main.scenery.tree_positions:
+		if t.distance_to(home) < tree.distance_to(home):
+			tree = t
+	player.position = Vector3(tree.x + 6.0, terrain.height_at(tree.x + 6.0, tree.z + 3.0) + 0.1, tree.z + 3.0)
+	player.yaw = atan2(6.0, 3.0)
+	player.pitch = 0.1
+	player._apply_look()
+	await frames(20)
+	await shot("2b_close")
+	player.respawn()
+	await frames(20)
 
 	var start := player.position
 	await hold(KEY_W, 90)

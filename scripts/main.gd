@@ -80,7 +80,9 @@ func _make_sky_and_light() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.60, 0.70, 0.85)
-	env.ambient_light_energy = 0.55
+	env.ambient_light_energy = 1.05
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_white = 4.0
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.72, 0.81, 0.88)
 	env.fog_density = 0.0035
@@ -91,7 +93,8 @@ func _make_sky_and_light() -> void:
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-34, 38, 0)
 	sun.light_color = Color(1.0, 0.91, 0.76)
-	sun.light_energy = 1.15
+	sun.light_energy = 1.45
+	sun.shadow_opacity = 0.82
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	add_child(sun)
 
@@ -102,6 +105,7 @@ func _make_water() -> void:
 	plane.subdivide_depth = 140
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/water.gdshader")
+	mat.set_shader_parameter("ground_height", terrain.height_texture())
 	var water := MeshInstance3D.new()
 	water.mesh = plane
 	water.material_override = mat
@@ -133,7 +137,7 @@ func apply_settings(save := true) -> void:
 	sun.shadow_enabled = q > 0
 	sun.directional_shadow_max_distance = 45.0 if q == 1 else 80.0
 	for g in scenery.grass_nodes:
-		g.visibility_range_end = [32.0, 50.0, 75.0][q]
+		g.visibility_range_end = [28.0, 45.0, 65.0][q]
 	if save:
 		settings.save_file()
 

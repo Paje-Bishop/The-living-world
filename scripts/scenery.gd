@@ -6,29 +6,75 @@ var terrain: WorldTerrain
 var rng := RandomNumberGenerator.new()
 var tree_positions: Array[Vector3] = []
 var grass_nodes: Array[MultiMeshInstance3D] = []
+var library := ModelLibrary.new()
+
+const CHUNK := 32.0
+const DETAIL_RANGE := 48.0
 
 func build(t: WorldTerrain, world_seed: int) -> void:
 	terrain = t
 	rng.seed = world_seed
-	var solid := StandardMaterial3D.new()
-	solid.vertex_color_use_as_albedo = true
-	solid.vertex_color_is_srgb = true
-	solid.roughness = 1.0
-	var spots := _spots(520, 9.0, 0.9, 2.2)
+	var spots := _spots(430, 9.0, 0.9, 2.8)
 	tree_positions = spots
-	var pines: Array[Vector3] = []
-	var oaks: Array[Vector3] = []
+	var groups := {"pine": [] as Array[Vector3], "oak": [] as Array[Vector3], "birch": [] as Array[Vector3]}
 	for i in spots.size():
-		if i % 5 < 3:
-			pines.append(spots[i])
-		else:
-			oaks.append(spots[i])
-	_scatter(_pine_mesh(), solid, pines, 0.8, 1.45)
-	_scatter(_oak_mesh(), solid, oaks, 0.8, 1.35)
+		var id: String = ["pine", "pine", "pine", "oak", "oak", "birch"][i % 6]
+		groups[id].append(spots[i])
+	for id in groups:
+		_trees(id, groups[id])
 	_add_trunks(spots)
-	_scatter(_rock_mesh(), solid, _spots(260, 4.0, -0.6, 0.3), 0.25, 1.3)
-	_build_grass()
-	_build_flowers()
+	_scatter(library.mesh("rock"), _spots(230, 4.0, -0.6, 0.6), 0.25, 1.5, 0.0, true)
+	_scatter(library.mesh("bush"), _spots(340, 6.0, 1.0, 1.2), 0.6, 1.3, 90.0, false)
+	for n in _scatter(library.mesh("grass"), _spots(9000, 0.0, 0.8, 0.0), 0.65, 1.35, 45.0, false):
+		grass_nodes.append(n)
+	var colors := [Color(0.95, 0.85, 0.35), Color(0.93, 0.93, 0.98), Color(0.72, 0.50, 0.85)]
+	for c in colors:
+		var mesh: Mesh = library.mesh("flower")
+		if not library.has_override("flower"):
+			mesh = mesh.duplicate()
+			var mat: StandardMaterial3D = mesh.surface_get_material(0).duplicate()
+			mat.albedo_color = c.lightened(0.5)
+			mesh.surface_set_material(0, mat)
+		_scatter(mesh, _spots(150, 2.0, 1.0, 0.3), 0.7, 1.2, 40.0, false)
+
+## Full detail close by, a lighter model farther off.
+func _trees(id: String, spots: Array[Vector3]) -> void:
+	var state := rng.state
+	for node in _scatter(library.mesh(id), spots, 0.75, 1.25, DETAIL_RANGE, true):
+		node.visibility_range_end_margin = 4.0
+	rng.state = state  # Same turn and size for the distant copy.
+	for node in _scatter(library.far_mesh(id), spots, 0.75, 1.25, 0.0, false):
+		node.visibility_range_begin = DETAIL_RANGE
+		node.visibility_range_begin_margin = 4.0
+
+## Grouped into chunks so far-away ones can be skipped.
+func _scatter(mesh: Mesh, spots: Array[Vector3], smin: float, smax: float, range_end: float, shadows: bool) -> Array[MultiMeshInstance3D]:
+	var chunks := {}
+	for p in spots:
+		var key := Vector2i(floori(p.x / CHUNK), floori(p.z / CHUNK))
+		var center := Vector3((key.x + 0.5) * CHUNK, 0, (key.y + 0.5) * CHUNK)
+		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(smin, smax))
+		if not chunks.has(key):
+			chunks[key] = [center, [] as Array[Transform3D]]
+		chunks[key][1].append(Transform3D(basis, p - center))
+	var made: Array[MultiMeshInstance3D] = []
+	for key in chunks:
+		var list: Array[Transform3D] = chunks[key][1]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = list.size()
+		for i in list.size():
+			mm.set_instance_transform(i, list[i])
+		var node := MultiMeshInstance3D.new()
+		node.multimesh = mm
+		node.position = chunks[key][0]
+		node.visibility_range_end = range_end
+		if not shadows:
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(node)
+		made.append(node)
+	return made
 
 func _spots(count: int, clear_radius: float, min_h: float, spacing: float) -> Array[Vector3]:
 	var out: Array[Vector3] = []
@@ -41,26 +87,13 @@ func _spots(count: int, clear_radius: float, min_h: float, spacing: float) -> Ar
 			continue
 		var pos := Vector3(p.x, h - 0.1, p.y)
 		var crowded := false
-		for q in out:
+		for q in (out if spacing > 0.0 else []):
 			if q.distance_squared_to(pos) < spacing * spacing:
 				crowded = true
 				break
 		if not crowded:
 			out.append(pos)
 	return out
-
-func _scatter(mesh: Mesh, mat: Material, spots: Array[Vector3], smin: float, smax: float) -> void:
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = mesh
-	mm.instance_count = spots.size()
-	for i in spots.size():
-		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(smin, smax))
-		mm.set_instance_transform(i, Transform3D(basis, spots[i]))
-	var node := MultiMeshInstance3D.new()
-	node.multimesh = mm
-	node.material_override = mat
-	add_child(node)
 
 func _add_trunks(spots: Array[Vector3]) -> void:
 	var body := StaticBody3D.new()
@@ -73,119 +106,3 @@ func _add_trunks(spots: Array[Vector3]) -> void:
 		col.position = p + Vector3(0, 1.5, 0)
 		body.add_child(col)
 	add_child(body)
-
-func _part(st: SurfaceTool, mesh: PrimitiveMesh, offset: Vector3, color: Color, lumpy := 0.0) -> void:
-	var a := mesh.get_mesh_arrays()
-	var verts: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
-	for i in (a[Mesh.ARRAY_INDEX] as PackedInt32Array):
-		var v := verts[i]
-		if lumpy > 0.0:
-			v *= 1.0 + sin(v.x * 7.1 + v.y * 5.3) * cos(v.z * 6.7) * lumpy
-		# Flat shading gives the hand-made low-poly look.
-		st.set_smooth_group(-1)
-		st.set_color(color.lightened(clampf(v.y * 0.06, 0.0, 0.18)))
-		st.add_vertex(v + offset)
-
-func _cone(bottom: float, top: float, height: float, sides: int) -> CylinderMesh:
-	var m := CylinderMesh.new()
-	m.bottom_radius = bottom
-	m.top_radius = top
-	m.height = height
-	m.radial_segments = sides
-	m.rings = 0
-	return m
-
-func _ball(radius: float, segments := 8) -> SphereMesh:
-	var m := SphereMesh.new()
-	m.radius = radius
-	m.height = radius * 1.7
-	m.radial_segments = segments
-	m.rings = segments / 2
-	return m
-
-func _finish(st: SurfaceTool) -> ArrayMesh:
-	st.generate_normals()
-	return st.commit()
-
-func _new_st() -> SurfaceTool:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	return st
-
-func _pine_mesh() -> ArrayMesh:
-	var st := _new_st()
-	_part(st, _cone(0.24, 0.18, 1.6, 6), Vector3(0, 0.8, 0), Color(0.36, 0.25, 0.17))
-	var green := Color(0.13, 0.33, 0.19)
-	_part(st, _cone(1.5, 0.0, 1.8, 7), Vector3(0, 2.1, 0), green)
-	_part(st, _cone(1.15, 0.0, 1.6, 7), Vector3(0, 3.0, 0), green.lightened(0.05))
-	_part(st, _cone(0.8, 0.0, 1.4, 7), Vector3(0, 3.9, 0), green.lightened(0.1))
-	return _finish(st)
-
-func _oak_mesh() -> ArrayMesh:
-	var st := _new_st()
-	_part(st, _cone(0.3, 0.18, 2.2, 6), Vector3(0, 1.1, 0), Color(0.40, 0.29, 0.19))
-	var leaf := Color(0.30, 0.48, 0.15)
-	_part(st, _ball(1.35), Vector3(0, 2.9, 0), leaf, 0.14)
-	_part(st, _ball(0.95), Vector3(0.95, 2.45, 0.2), leaf.darkened(0.08), 0.14)
-	_part(st, _ball(0.9), Vector3(-0.8, 2.6, -0.4), leaf.lightened(0.07), 0.14)
-	return _finish(st)
-
-func _rock_mesh() -> ArrayMesh:
-	var st := _new_st()
-	_part(st, _ball(0.8, 7), Vector3(0, 0.2, 0), Color(0.48, 0.46, 0.43), 0.3)
-	return _finish(st)
-
-func _blade_mesh() -> ArrayMesh:
-	var st := _new_st()
-	for i in 5:
-		var basis := Basis(Vector3.UP, i * TAU / 5.0)
-		var lean := basis * Vector3(0, 0, 0.14)
-		for v in [Vector3(-0.035, 0, 0), Vector3(0.035, 0, 0), Vector3(0, 0.32, 0.06)]:
-			st.set_color(Color(0.34, 0.50, 0.18) if v.y == 0.0 else Color(0.60, 0.70, 0.29))
-			st.set_normal(Vector3.UP)
-			st.add_vertex(basis * v + lean)
-	return st.commit()
-
-func _build_grass() -> void:
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/grass.gdshader")
-	var blade := _blade_mesh()
-	const CHUNK := 24
-	for cz in range(-4, 4):
-		for cx in range(-4, 4):
-			var center := Vector3((cx + 0.5) * CHUNK, 0, (cz + 0.5) * CHUNK)
-			var xforms: Array[Transform3D] = []
-			for i in 1000:
-				var x := center.x + rng.randf_range(-CHUNK / 2.0, CHUNK / 2.0)
-				var z := center.z + rng.randf_range(-CHUNK / 2.0, CHUNK / 2.0)
-				var h := terrain.height_at(x, z)
-				if h < 0.8 or h > 10.0 or terrain.steepness_at(x, z) > 0.6:
-					continue
-				var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.7, 1.4))
-				xforms.append(Transform3D(basis, Vector3(x, h, z) - center))
-			if xforms.is_empty():
-				continue
-			var mm := MultiMesh.new()
-			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.mesh = blade
-			mm.instance_count = xforms.size()
-			for i in xforms.size():
-				mm.set_instance_transform(i, xforms[i])
-			var node := MultiMeshInstance3D.new()
-			node.multimesh = mm
-			node.material_override = mat
-			node.position = center
-			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			node.visibility_range_end = 60.0
-			add_child(node)
-			grass_nodes.append(node)
-
-func _build_flowers() -> void:
-	for color in [Color(0.95, 0.85, 0.35), Color(0.93, 0.93, 0.98), Color(0.72, 0.50, 0.85)]:
-		var st := _new_st()
-		_part(st, _cone(0.012, 0.012, 0.3, 3), Vector3(0, 0.15, 0), Color(0.25, 0.45, 0.15))
-		_part(st, _ball(0.07, 6), Vector3(0, 0.33, 0), color)
-		var mat := StandardMaterial3D.new()
-		mat.vertex_color_use_as_albedo = true
-		mat.vertex_color_is_srgb = true
-		_scatter(_finish(st), mat, _spots(220, 2.0, 1.0, 0.3), 0.7, 1.2)
