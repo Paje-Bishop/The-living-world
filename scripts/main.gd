@@ -22,6 +22,8 @@ var _press_at := Vector2.ZERO
 ## The person you are walking as, or null. Never saved: a reload hands them back.
 var possessed: PersonView
 var _own_body := {}
+## Seconds the last "you drank" or similar stays on screen.
+var _note_left := 0.0
 
 func _ready() -> void:
 	# Menus keep working while the world is paused.
@@ -84,7 +86,7 @@ func _make_inputs() -> void:
 		"look_left": [KEY_LEFT], "look_right": [KEY_RIGHT], "look_up": [KEY_UP], "look_down": [KEY_DOWN],
 		"run": [KEY_SHIFT], "jump": [KEY_SPACE], "switch_view": [KEY_TAB, KEY_G], "pause": [KEY_ESCAPE],
 		"zoom_in": [KEY_E, KEY_EQUAL], "zoom_out": [KEY_Q, KEY_MINUS],
-		"time_stop": [KEY_T], "time_step": [KEY_Y], "time_slower": [KEY_BRACKETLEFT], "time_faster": [KEY_BRACKETRIGHT], "follow": [KEY_F], "next_person": [KEY_N], "next_place": [KEY_B], "possess": [KEY_P],
+		"time_stop": [KEY_T], "time_step": [KEY_Y], "time_slower": [KEY_BRACKETLEFT], "time_faster": [KEY_BRACKETRIGHT], "follow": [KEY_F], "next_person": [KEY_N], "next_place": [KEY_B], "possess": [KEY_P], "use": [KEY_E],
 	}
 	for action in keys:
 		if InputMap.has_action(action):
@@ -204,6 +206,8 @@ func possess() -> void:
 	var at: Vector2 = view.person.position
 	player.place(Vector3(at.x, terrain.height_at(at.x, at.y) + 0.1, at.y), view.body.rotation.y, -0.05)
 	player.may_stand = life.navigation.may_step
+	player.can_jump = false
+	_note_left = 0.0
 	view.visible = false
 	life.clear_selection()
 	set_mode(Mode.WALK)
@@ -221,6 +225,7 @@ func release() -> void:
 	view.visible = true
 	player.may_stand = Callable()
 	player.frozen = false
+	player.can_jump = true
 	player.place(_own_body.position, _own_body.yaw, _own_body.pitch)
 
 func let_go() -> void:
@@ -277,11 +282,41 @@ func set_mode(next: Mode) -> void:
 			ui.show_only(null)
 			ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  Space jump  ·  Tab God View  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
 			if possessed != null:
-				ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  P or Tab let go  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
+				ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  E drink or eat  ·  P or Tab let go  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
 		Mode.GOD:
 			ui.show_only(null)
 			ui.hint.text = "WASD move  ·  drag or arrows turn  ·  scroll or Q/E zoom  ·  click people, water, food  ·  B places  ·  F follow  ·  T stop time  ·  [ ] speed  ·  Tab return  ·  Esc pause"
 	ui.crosshair.visible = mode == Mode.WALK
+
+## Drink or eat, as the person you are walking as.
+func use() -> void:
+	if possessed != null and life.running:
+		_carry_person()
+		if life.state.begin_use():
+			player.frozen = true
+
+## The line under the crosshair: what you can do here, how far along it is, or how it ended.
+func _show_prompt(delta: float) -> void:
+	_note_left = maxf(0.0, _note_left - delta)
+	if life.state.use_note != "":
+		ui.note = life.state.use_note
+		life.state.use_note = ""
+		_note_left = 4.0
+	var text := ""
+	if possessed != null and mode == Mode.WALK:
+		var doing := life.state.using()
+		if doing != "":
+			var done := roundi(life.state.use_progress() * 10.0)
+			text = "%s  %s%s" % [doing.capitalize(), "■".repeat(done), "□".repeat(10 - done)]
+		else:
+			var offer := life.state.use_offer()
+			if not offer.is_empty():
+				text = offer.text
+				if offer.ok:
+					text = "E  ·  " + text if life.running else text + "  ·  T to start time first"
+			if _note_left > 0.0:
+				text = ui.note + ("\n" + text if text != "" else "")
+	ui.prompt.text = text
 
 func _process(delta: float) -> void:
 	if mode == Mode.TITLE:
@@ -294,6 +329,7 @@ func _process(delta: float) -> void:
 		god.pitch = maxf(god.pitch, Tuning.FOLLOW_PITCH)  # look down over the treetops
 	_light_for_time()
 	_show_status()
+	_show_prompt(delta)
 	if (mode == Mode.WALK or mode == Mode.GOD) and life.wants_save():
 		save_world()
 
@@ -322,8 +358,8 @@ func _show_status() -> void:
 	if possessed != null:
 		var who: Dictionary = possessed.person
 		ui.clock.text += "\nYou are %s  ·  %s" % [who.name, life.state.need_text(who)]
-		# A stopped world holds the person you are in, too.
-		player.frozen = not life.running
+		# A stopped world holds the person you are in, too, and so does a meal.
+		player.frozen = not life.running or life.state.using() != ""
 	# A place that is gone takes its card and ring with it.
 	if life.selected_place != "" and life.state.place_lines(life.selected_place).is_empty():
 		life.clear_selection()
@@ -411,6 +447,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		change_speed(-1)
 	elif mode == Mode.GOD and event.is_action_pressed("possess"):
 		possess()
+	elif mode == Mode.WALK and possessed != null and event.is_action_pressed("use"):
+		use()
 	elif mode == Mode.WALK and possessed != null and event.is_action_pressed("possess"):
 		let_go()
 	elif mode == Mode.GOD and event.is_action_pressed("follow"):

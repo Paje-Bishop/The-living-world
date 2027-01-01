@@ -22,6 +22,9 @@ var settings_panel: Control
 var hint: Label
 var fps: Label
 var crosshair: Label
+## What you can do where you stand, below the crosshair.
+var prompt: Label
+var note := ""
 var clock: Label
 var person_card: PanelContainer
 var person_text: Label
@@ -92,6 +95,11 @@ func setup(s: Settings) -> void:
 	crosshair.text = "•"
 	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	root.add_child(crosshair)
+	prompt = _corner(root, Control.PRESET_CENTER)
+	prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	prompt.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	prompt.add_theme_font_size_override("font_size", 20)
+	prompt.offset_top = 70
 
 ## For controls used during play: they never take the keyboard, so Space and arrows still play.
 func _mouse_button(parent: Control, text: String, action: Callable) -> Button:

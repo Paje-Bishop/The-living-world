@@ -962,6 +962,161 @@ func _check_possession() -> void:
 	life.clear_selection()
 	main.set_mode(main.Mode.WALK)
 
+## Drinking and eating as the person you are walking as.
+func _check_eating_by_hand() -> void:
+	var w := _leisure(2)
+	var spring := w.add_source("w", Vector2(1, 0))
+	w.add_source("f", Vector2(-30, 0), "food")
+	var p: Dictionary = w.people[0]
+	p.thirst = 30
+	check(w.use_offer().is_empty() and not w.begin_use(), "nobody led, nothing to use")
+	w.possess("a")
+	var offer := w.use_offer()
+	check(offer.source == "w" and offer.ok, "the spring in reach is offered")
+	p.position = Vector2(20, 0)
+	check(w.use_offer().is_empty() and not w.begin_use(), "out of reach, nothing is offered")
+	p.position = Vector2.ZERO
+	var straight: Callable = w.find_path
+	w.find_path = func(_from: Vector2, _to: Vector2) -> PackedVector2Array: return PackedVector2Array()
+	check(w.use_offer().is_empty(), "no reaching where there is no way")
+	w.find_path = straight
+	p.thirst = 0
+	check(not w.use_offer().ok and w.use_offer().text == "Not thirsty" and not w.begin_use(), "no drinking without thirst")
+	p.thirst = 70
+	check(w.begin_use() and not w.begin_use() and w.using() == "drinking", "one drink at a time")
+	w.advance(2)
+	check(w.events.is_empty() and p.thirst >= 70, "no relief before it is finished")
+	var back := _leisure(2)
+	back.add_source("w", Vector2(1, 0))
+	back.add_source("f", Vector2(-30, 0), "food")
+	back.apply_dict(JSON.parse_string(JSON.stringify(w.to_dict())))
+	var reloaded: Dictionary = back.people[0]
+	check(back.using() == "" and reloaded.activity == "idle" and reloaded.need == "" and reloaded.timer == 0 and back.events.is_empty()
+		and reloaded.thirst == p.thirst, "saved mid-drink, nothing is used and they are not left mid-drink")
+	w.advance(1)
+	var drinks := w.events.filter(func(e): return e.person == "a")
+	check(drinks.size() == 1 and drinks[0].type == "drank" and drinks[0].led and drinks[0].before - drinks[0].after == 45,
+		"one drink, one record, the same relief as anyone")
+	w.advance(30)
+	check(w.possessed == "a" and p.activity == "led by you" and p.position == Vector2.ZERO and w.events.size() == 1,
+		"they stay yours afterwards")
+	p.thirst = 70
+	w.begin_use()
+	w.release()
+	w.advance(1)
+	check(w.using() == "" and w.events.size() == 1 and p.activity != "drinking", "letting go drops the drink unfinished")
+
+	# Both in reach, and the last berry.
+	spring.position = Vector2(1.5, 0)
+	var bush: Dictionary = w.sources[1]
+	bush.position = Vector2(0, 1)
+	p.position = Vector2.ZERO
+	p.activity = "idle"
+	p.need = ""
+	w.possess("a")
+	p.thirst = 50
+	p.hunger = 80
+	check(w.use_offer().source == "f", "the nearer of two is offered")
+	bush.stock = 0
+	bush.regrow_at = w.minute + 100
+	check(w.use_offer().source == "w", "a bare bush gives way to the spring")
+	spring.position = Vector2(30, 0)
+	check(not w.use_offer().ok and "Picked bare" in w.use_offer().text, "a bare bush says so")
+	bush.stock = 1
+	w.begin_use()
+	w.advance(3)
+	bush.stock = 0
+	w.advance(1)
+	check(w.using() == "" and p.hunger >= 80 and bush.stock == 0 and w.use_note == "Someone else finished the berries",
+		"losing the last berry costs nothing and says why")
+	bush.stock = 1
+	var meals := w.events.size()
+	w.begin_use()
+	w.advance(10)
+	check(bush.stock == 0 and w.events.size() == meals + 1 and w.events[-1].type == "ate", "a meal takes one serving once")
+
+	# With the real keys, at the real spring.
+	var life: Life = main.life
+	var real := life.state
+	var mara: Dictionary = real.people[0]
+	main.set_mode(main.Mode.GOD)
+	life.running = true
+	life.speed_index = 0
+	real.minute = (real.day() + 1) * 1440 + 10 * 60
+	for q in real.people:
+		q.thirst = 0
+		q.hunger = 0
+		q.tiredness = 0
+		q.activity = "idle"
+		q.need = ""
+		q.target = ""
+		q.path = PackedVector2Array()
+	mara.thirst = 55
+	mara.position = real.sources[0].position
+	life.views[0].snap()
+	life.selected = life.views[0]
+	await tap(KEY_P)
+	await frames(20)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check("E  ·  Drink" in main.ui.prompt.text, "the screen offers a drink (%s)" % main.ui.prompt.text)
+	await shot("22_offer")
+	await tap(KEY_T)
+	await tap(KEY_E)
+	check(real.using() == "", "nothing starts while time is stopped")
+	await tap(KEY_T)
+	var count := real.events.size()
+	var at: Vector2 = mara.position
+	await tap(KEY_E)
+	check(real.using() == "drinking", "E starts drinking")
+	await get_tree().process_frame
+	await shot("23_drinking")
+	await hold(KEY_W, 30)
+	var jumped: float = main.player.position.y
+	key(KEY_SPACE, true)
+	await frames(10)
+	key(KEY_SPACE, false)
+	check(mara.position.distance_to(at) < 0.01 and main.player.position.y - jumped < 0.05, "you stay put while drinking, with no jumping")
+	for i in 600:
+		if real.using() == "":
+			break
+		await get_tree().physics_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var mine := real.events.slice(count).filter(func(e): return e.person == "person-1")
+	check(mine.size() == 1 and mine[0].type == "drank" and mara.thirst < 20 and "You drank" in main.ui.prompt.text,
+		"the drink finishes once and says so (%s)" % main.ui.prompt.text)
+	var y: float = main.player.position.y
+	key(KEY_SPACE, true)
+	await frames(15)
+	key(KEY_SPACE, false)
+	check(main.player.position.y - y < 0.05, "no jumping while walking as someone")
+	await tap(KEY_P)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(main.ui.prompt.text == "" and main.player.can_jump, "letting go clears the line and gives your jump back")
+	life.clear_selection()
+	main.set_mode(main.Mode.WALK)
+
+func _check_old_worlds_and_version() -> void:
+	var saves := SaveGame.new()
+	saves.path = "user://selftest_old.json"
+	var names := ["", ".bak", ".old", ".old-2"]
+	for suffix in names:
+		DirAccess.remove_absolute(saves.path + suffix)
+	for n in [1, 2]:
+		saves.write({"world": n})
+		saves.retire()
+	check("1" in FileAccess.get_file_as_string(saves.path + ".old") and "2" in FileAccess.get_file_as_string(saves.path + ".old-2"),
+		"every world put away by New World is kept")
+	for suffix in names:
+		DirAccess.remove_absolute(saves.path + suffix)
+	# The export settings are not inside the built app, so this runs from the project only.
+	if FileAccess.file_exists("res://export_presets.cfg"):
+		var version := str(ProjectSettings.get_setting("application/config/version"))
+		check('application/short_version="%s"' % version in FileAccess.get_file_as_string("res://export_presets.cfg"),
+			"the Mac app carries the same version as the game")
+
 ## A borrowed model with walk and idle but nothing for sleeping.
 func _check_borrowed_animation() -> void:
 	var model := Node3D.new()
@@ -1125,6 +1280,8 @@ func _run() -> void:
 	await _check_save_safety()
 	await _check_possession()
 	await _check_save_blocked()
+	await _check_eating_by_hand()
+	_check_old_worlds_and_version()
 	await _check_borrowed_animation()
 	await _check_low_setting()
 	main.settings.quality = 1

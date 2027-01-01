@@ -55,7 +55,13 @@ func retire() -> bool:
 	if blocked != "":
 		return false
 	var newest := path if FileAccess.file_exists(path) else path + ".bak"
-	if FileAccess.file_exists(newest) and move.call(newest, path + ".old") != OK:
+	# Every world put away keeps its own file: .old, then .old-2 and so on.
+	var kept := path + ".old"
+	var n := 2
+	while FileAccess.file_exists(kept):
+		kept = "%s.old-%d" % [path, n]
+		n += 1
+	if FileAccess.file_exists(newest) and move.call(newest, kept) != OK:
 		return false
 	DirAccess.remove_absolute(path + ".bak")
 	return true

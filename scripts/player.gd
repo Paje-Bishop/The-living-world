@@ -18,6 +18,7 @@ var sensitivity := 1.0
 var _bob := 0.0
 ## Held still, though you can still look around.
 var frozen := false
+var can_jump := true
 ## Optional (from, to) check on the ground plane. A step it refuses is not taken.
 var may_stand := Callable()
 signal walked
@@ -80,7 +81,7 @@ func _physics_process(delta: float) -> void:
 		velocity.z = 0.0
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
-	elif active and not frozen and Input.is_action_just_pressed("jump"):
+	elif active and not frozen and can_jump and Input.is_action_just_pressed("jump"):
 		velocity.y = JUMP
 	var before := position
 	move_and_slide()
@@ -93,7 +94,7 @@ func _physics_process(delta: float) -> void:
 		_keep_to_ground(before)
 	if position.y < -8.0:
 		respawn()
-	if is_on_floor() and input != Vector2.ZERO:
+	if is_on_floor() and input != Vector2.ZERO and not frozen:
 		_bob += delta * speed * 2.0
 	camera.position.y = 1.6 + sin(_bob) * 0.035
 	walked.emit()

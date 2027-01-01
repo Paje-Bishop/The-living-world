@@ -24,6 +24,8 @@ var find_path := func(from: Vector2, to: Vector2) -> PackedVector2Array: return 
 ## Id of the person a player is walking as. Their own will is set aside; their needs still
 ## grow. Not saved.
 var possessed := ""
+## How the last meal or drink taken by hand ended, for the screen to show and clear.
+var use_note := ""
 
 var _leftover := 0.0
 
@@ -102,6 +104,7 @@ func possess(id: String) -> bool:
 			_set_idle(p)
 			p.activity = "led by you"
 			possessed = id
+			use_note = ""
 			return true
 	return false
 
@@ -111,6 +114,105 @@ func release() -> void:
 		if p.id == possessed:
 			_set_idle(p)
 	possessed = ""
+
+## What the person being led could drink or eat from where they stand: {source, need, ok, text}.
+## A usable place wins over a nearer one that is not. Empty when nothing is in reach.
+func use_offer() -> Dictionary:
+	var p := _led()
+	if p.is_empty() or using() != "":
+		return {}
+	var best := {}
+	var best_gap := INF
+	for s in sources:
+		var gap: float = p.position.distance_to(s.position)
+		if gap > REACH or not _open_between(p.position, s.position):
+			continue
+		var offer := _offer(p, s)
+		if not best.is_empty():
+			if best.ok and not offer.ok:
+				continue
+			if best.ok == offer.ok and (gap > best_gap or (is_equal_approx(gap, best_gap) and s.id > best.source)):
+				continue
+		best = offer
+		best_gap = gap
+	return best
+
+func _offer(p: Dictionary, s: Dictionary) -> Dictionary:
+	var water: bool = s.place == "water"
+	var key := "thirst" if water else "hunger"
+	var offer := {"source": s.id, "need": key, "ok": false, "text": ""}
+	if not _has_serving(s):
+		offer.text = "Nothing here right now"
+		if s.get("regrow_at", 0) > 0:
+			offer.text = "Picked bare. Next ripens " + time_text(s.regrow_at)
+	elif p[key] <= 0:
+		offer.text = "Not thirsty" if water else "Not hungry"
+	else:
+		offer.ok = true
+		offer.text = "Drink from the spring" if water else "Eat berries (%d of %d ripe)" % [s.stock, s.capacity]
+	return offer
+
+## No reaching across water, a cliff or a tree trunk.
+func _open_between(from: Vector2, to: Vector2) -> bool:
+	var path: PackedVector2Array = find_path.call(from, to)
+	var length := 0.0
+	var at := from
+	for point in path:
+		length += at.distance_to(point)
+		at = point
+	return not path.is_empty() and length <= REACH * 2.0
+
+## The person being led starts on what is offered. It takes as long as it does for anyone.
+func begin_use() -> bool:
+	var offer := use_offer()
+	if offer.is_empty() or not offer.ok:
+		return false
+	var p := _led()
+	var need: Dictionary = NEEDS[offer.need]
+	p.need = offer.need
+	p.target = offer.source
+	p.activity = need.doing
+	p.timer = need.minutes
+	use_note = ""
+	return true
+
+## "drinking" or "eating" while the person being led is at it, otherwise empty.
+func using() -> String:
+	var p := _led()
+	if p.is_empty() or not NEEDS.has(p.need) or p.activity != NEEDS[p.need].doing:
+		return ""
+	return p.activity
+
+## How far through it they are, 0 to 1.
+func use_progress() -> float:
+	if using() == "":
+		return 0.0
+	var p := _led()
+	var total := float(NEEDS[p.need].minutes)
+	return clampf((total - p.timer + _leftover) / total, 0.0, 1.0)
+
+func _led() -> Dictionary:
+	for p in people:
+		if p.id == possessed:
+			return p
+	return {}
+
+## One minute of a drink or meal taken by hand. They stay led when it ends.
+func _use_by_hand(p: Dictionary) -> void:
+	if using() == "":
+		return
+	var need: Dictionary = NEEDS[p.need]
+	if not _can_use(p):
+		var s := _source(p.target)
+		use_note = "Someone else finished the berries" if not s.is_empty() and s.has("stock") and s.stock == 0 else "It is no longer there"
+	else:
+		p.timer -= 1
+		if p.timer > 0:
+			return
+		use_note = "You %s" % need.done
+		_consume(p, {"led": true})
+	_set_idle(p)
+	p.activity = "led by you"
 
 func _set_idle(p: Dictionary) -> void:
 	p.activity = "idle"
@@ -129,6 +231,7 @@ func _wants_sleep(p: Dictionary) -> bool:
 
 func _live(p: Dictionary) -> void:
 	if p.id == possessed:
+		_use_by_hand(p)
 		return
 	if p.activity == "sleeping":
 		_sleep(p)
@@ -345,27 +448,32 @@ func _walk(p: Dictionary) -> void:
 		p.target = ""
 
 func _finish(p: Dictionary) -> void:
-	var key: String = p.need
-	var need: Dictionary = NEEDS[key]
+	var need: Dictionary = NEEDS[p.need]
 	var usable := _can_use(p)
-	var source_id: String = p.target
+	if usable:
+		_consume(p)
 	p.need = ""
 	p.target = ""
 	if not usable:
 		p.activity = need.searching
 		return
-	# The serving is taken now, not when they set out: whoever finishes first gets the last one.
-	var s := _source(source_id)
+	p.why = ""
+	p.path = find_path.call(p.position, p.home)
+	p.activity = "going home" if not p.path.is_empty() else "idle"
+
+## One drink or meal, for anyone. The serving is taken now, not when they set out: whoever
+## finishes first gets the last one.
+func _consume(p: Dictionary, more := {}) -> void:
+	var key: String = p.need
+	var need: Dictionary = NEEDS[key]
+	var s := _source(p.target)
 	if s.has("stock"):
 		s.stock -= 1
 		if s.regrow_at == 0:
 			s.regrow_at = minute + Tuning.BERRY_REGROW
 	var before: int = p[key]
 	p[key] = maxi(0, before - int(need.relief))
-	_record(p, need.done, source_id, before, p[key], key)
-	p.why = ""
-	p.path = find_path.call(p.position, p.home)
-	p.activity = "going home" if not p.path.is_empty() else "idle"
+	_record(p, need.done, p.target, before, p[key], key, more)
 
 func need_text(p: Dictionary) -> String:
 	var parts: Array[String] = []
@@ -447,7 +555,8 @@ func to_dict() -> Dictionary:
 			"target": p.target, "timer": p.timer, "x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y,
 			"path": Array(p.path).map(func(v: Vector2): return [v.x, v.y])})
 		if p.id == possessed:
-			saved_people[-1].activity = "idle"
+			# Neither who was leading them nor a half-finished meal is kept.
+			saved_people[-1].merge({"activity": "idle", "need": "", "target": "", "why": "", "timer": 0}, true)
 	var saved_sources := []
 	for s in sources:
 		if s.has("stock"):

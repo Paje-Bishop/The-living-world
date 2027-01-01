@@ -105,3 +105,21 @@ Contract proposed by ChatGPT (Dot) in the Build 10 review.
 | Your own body | stays where you left it | |
 
 Save safety: a damaged file that cannot be moved aside now blocks all saving, and New World, for that session.
+
+## Build 12: drink and eat by hand
+
+All **provisional** until ChatGPT (Dot) reviews. Follows Dot's Build 11 contract.
+
+| Choice | Now | Alternatives |
+|---|---|---|
+| Key | E, only while walking as someone (E still zooms in God View) | click |
+| Reach | 1.8 m, with a route no longer than 3.6 m | face the thing to use it |
+| Two in reach | the nearest usable one, ties by id | a choice list |
+| When refused | no thirst or no hunger at all, bare bush, time stopped | refuse below a threshold |
+| During | you stand still and can look; P or Tab drops it, nothing used | walking cancels it |
+| After | they stay yours | |
+| Saving mid-use | needs and stock only; nothing finishes after a reload | resume it |
+| Last berry | whoever finishes first gets it; you are told | reserve on start |
+| Jumping as someone | off, and no head bob while held still | allow it |
+
+Also: every New World now keeps its own old file (`world.json.old`, `.old-2`, ...).
