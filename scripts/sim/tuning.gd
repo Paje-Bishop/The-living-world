@@ -48,6 +48,13 @@ const WAKE_TIRED := 20  # in daylight they get up once this rested
 const WAKE_NEED := 85  # thirst or hunger this strong wakes a sleeper
 const SLEEP_NEED_SLOWDOWN := 2  # needs build this many times slower asleep
 
+# ---- Between needs -------------------------------------------------------
+## With nothing pressing, a person sits, looks around or takes a short walk. Game minutes per spell.
+const IDLE_MIN := 15
+const IDLE_MAX := 45
+## About one spell in this many is a walk to a landmark, by day only.
+const STROLL_ONE_IN := 5
+
 # ---- Camera and saving ----------------------------------------------------
 ## While following someone the camera looks down at least this steeply (radians).
 const FOLLOW_PITCH := 0.75

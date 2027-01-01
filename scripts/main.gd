@@ -166,11 +166,9 @@ func apply_settings(save := true) -> void:
 		settings.save_file()
 
 func load_world() -> void:
-	if not life.load_saved():
-		return
-	var data := life.saves.read()
-	if data.get("player") is Dictionary:
-		var you: Dictionary = data.player
+	var data := life.load_saved()
+	var you: Variant = data.get("player")
+	if you is Dictionary and ["x", "y", "z", "yaw", "pitch"].all(func(k): return you.get(k) is float):
 		player.position = Vector3(you.x, you.y, you.z)
 		player.yaw = you.yaw
 		player.pitch = you.pitch
@@ -211,6 +209,8 @@ func set_mode(next: Mode) -> void:
 		Mode.TITLE:
 			ui.show_only(ui.title_panel)
 			ui.hint.text = "version " + str(ProjectSettings.get_setting("application/config/version"))
+			if life.refused != "":
+				ui.hint.text += "  ·  a save could not be read and was kept as " + life.refused
 		Mode.PAUSED:
 			ui.show_only(ui.pause_panel)
 			ui.hint.text = ""

@@ -176,7 +176,7 @@ func _check_life() -> void:
 	var p := w.add_person("p", "Test", -9124, Vector2.ZERO, 58)
 	check(w.age(p) == 24, "age comes from the birth date")
 	w.advance(19)
-	check(p.thirst == 59 and p.activity == "idle", "thirst builds slowly")
+	check(p.thirst == 59 and w.is_idling(p), "thirst builds slowly")
 	w.advance(1)
 	check(p.thirst == 60 and p.activity == "walking to water", "a thirsty person sets off for water")
 	w.advance(20)
@@ -516,7 +516,7 @@ func _check_berries() -> void:
 	w.advance(10)
 	check(b.position.distance_to(b.home) <= Tuning.REACH and b.activity == "looking for food" and bush.stock == 0,
 		"the other goes home to wait (%s)" % b.activity)
-	check("none to be had" in w.why_text(b), "their card says why")
+	check("none is ripe" in w.why_text(b), "their card says why")
 	var said := "\n".join(w.place_lines("f"))
 	check("Picked bare" in said and "Next ripens: " in said, "a bare bush says so and when it ripens")
 
@@ -590,6 +590,198 @@ func _check_berries() -> void:
 	real.sources = kept
 	life.running = true
 	await tap(KEY_TAB)
+
+## A person with nothing pressing, in a plain world with two places to walk to.
+func _leisure(people := 1) -> WorldState:
+	var w := WorldState.new()
+	w.add_landmark("shore", Vector2(9, 0), "walking to the water's edge", "watching the water")
+	w.add_landmark("trees", Vector2(0, -7), "walking to the trees", "looking at the trees")
+	for i in people:
+		w.add_person(["a", "b"][i], ["A", "B"][i], 0, Vector2.ZERO, 0)
+	return w
+
+## Needs and tiredness held at nothing, so only idle behaviour happens.
+func _rested_step(w: WorldState) -> void:
+	for p in w.people:
+		p.thirst = 0
+		p.hunger = 0
+		p.tiredness = 0
+	w.step()
+
+## What they do between needs.
+func _check_idle() -> void:
+	var w := _leisure()
+	var p: Dictionary = w.people[0]
+	var seen := {}
+	var lengths: Array[int] = []
+	var spell := 0
+	var was: String = p.activity
+	var furthest_step := 0.0
+	var night_walks := 0
+	for i in 5 * 1440:
+		var from: Vector2 = p.position
+		var night_before := w.is_night()
+		_rested_step(w)
+		furthest_step = maxf(furthest_step, from.distance_to(p.position))
+		if p.activity != was:
+			if spell > 0 and was in ["sitting", "looking around", "watching the water", "looking at the trees"]:
+				lengths.append(spell)
+			if night_before and w.is_night() and String(p.activity).begins_with("walking to the "):
+				night_walks += 1
+			spell = 0
+			was = p.activity
+		spell += 1
+		seen[p.activity] = seen.get(p.activity, 0) + 1
+	check(seen.has_all(["sitting", "looking around", "watching the water", "looking at the trees", "walking to the water's edge", "going home"]),
+		"with nothing pressing they sit, look around and take walks %s" % str(seen.keys()))
+	check(lengths.min() >= Tuning.IDLE_MIN and lengths.max() <= Tuning.IDLE_MAX + 1,
+		"each spell is held for a while (%d to %d minutes)" % [lengths.min(), lengths.max()])
+	check(furthest_step <= Tuning.WALK_SPEED + 0.01 and night_walks == 0 and w.events.is_empty(), "no jumps, no night walks, no history entries")
+
+	var blocked := _leisure()
+	blocked.find_path = func(from: Vector2, to: Vector2) -> PackedVector2Array:
+		return PackedVector2Array() if to != Vector2.ZERO else PackedVector2Array([from, to])
+	var strayed := false
+	for i in 1440:
+		_rested_step(blocked)
+		strayed = strayed or blocked.people[0].position != Vector2.ZERO
+	check(not strayed and blocked.is_idling(blocked.people[0]), "a place they cannot reach is never set out for")
+
+	# Needs and bedtime take over on the next minute.
+	var cases := [["thirst", 60, "walking to water"], ["hunger", 60, "walking to food"], ["tiredness", Tuning.EXHAUSTED, "sleeping"]]
+	for c in cases:
+		for stage in ["sitting", "walking to the water's edge"]:
+			var t := _leisure()
+			t.add_source("w", Vector2(-9, 0))
+			t.add_source("f", Vector2(-9, 3), "food")
+			var q: Dictionary = t.people[0]
+			for i in 3000:
+				_rested_step(t)
+				if q.activity == stage:
+					break
+			var started: bool = q.activity == stage
+			q[c[0]] = c[1]
+			t.step()
+			var got: String = q.activity
+			check(started and (got == c[2] or (c[0] == "tiredness" and got == "walking home to sleep")), "%s interrupts %s (%s)" % [c[0], stage, got])
+
+	# One person's choices do not depend on who else is there.
+	var alone := _leisure(1)
+	var pair := _leisure(2)
+	var independent := true
+	var differ := false
+	for i in 1440:
+		_rested_step(alone)
+		_rested_step(pair)
+		independent = independent and alone.people[0].activity == pair.people[0].activity and alone.people[0].position == pair.people[0].position
+		differ = differ or pair.people[0].activity != pair.people[1].activity
+	check(independent and differ, "two people pass the time independently")
+
+	for stage in ["sitting", "walking to the water's edge", "watching the water", "going home"]:
+		var on := _leisure(2)
+		for i in 4000:
+			on.step()
+			if on.people[0].activity == stage:
+				break
+		on.step()
+		var doing: String = on.people[0].activity
+		var back := _leisure(2)
+		back.apply_dict(JSON.parse_string(JSON.stringify(on.to_dict())))
+		var same := true
+		for i in 600:
+			on.step()
+			back.step()
+			if JSON.stringify(on.to_dict()) != JSON.stringify(back.to_dict()):
+				same = false
+				break
+		check(same and doing == stage, "saved while %s plays out the same after reloading" % doing)
+
+	# On the real island.
+	var life: Life = main.life
+	var real := life.state
+	var spots := real.landmarks.map(func(l): return l.id)
+	check(spots == ["shore", "trees"], "the island has places to walk to %s" % str(spots))
+	var shore: Vector2 = real.landmarks[0].position
+	var to_water := shore.direction_to(WorldTerrain.LAKE) * 3.0
+	check(main.terrain.height_at(shore.x + to_water.x, shore.y + to_water.y) < WorldTerrain.WATER_LEVEL, "the water's edge is beside the water")
+	var mara: Dictionary = real.people[0]
+	life.running = false
+	await tap(KEY_TAB)
+	for pose in [["sitting", mara.home, "17_sitting"], ["watching the water", real.landmarks[0].position, "18_shore"]]:
+		mara.position = pose[1]
+		mara.activity = pose[0]
+		mara.need = ""
+		mara.target = "" if pose[0] == "sitting" else "shore"
+		mara.timer = 30
+		mara.path = PackedVector2Array()
+		life.views[0].snap()
+		life.selected = life.views[0]
+		life.following = true
+		main.god.distance = 7.0
+		main.god.pitch = 0.6
+		var yaw: float = main.god.yaw
+		main.god.yaw = life.views[0].body.rotation.y + 1.9  # three-quarter view, so the pose shows
+		await frames(60)
+		var said := life.describe(life.selected)
+		check("Nothing needs doing" in said and (pose[0] as String).substr(1) in said, "the card says they are %s" % pose[0])
+		if pose[0] == "sitting":
+			check(life.views[0].body.position.y < -0.6, "a sitting person is seen sitting")
+		await shot(pose[2])
+		main.god.yaw = yaw
+	await frames(60)
+	check(mara.timer == 30, "a spell does not run down while time is stopped")
+	life.clear_selection()
+	life.running = true
+	await tap(KEY_TAB)
+
+## Damaged saves: refused whole, and never overwritten.
+func _check_save_safety() -> void:
+	var good := _last_berry()
+	good.advance(40)
+	var text := JSON.stringify(good.to_dict())
+	var breakers := {
+		"a number that is text": func(d): d.people[0].thirst = "lots",
+		"a position that is text": func(d): d.people[1].x = "here",
+		"two people with one id": func(d): d.people[1].id = d.people[0].id,
+		"two bushes with one id": func(d): d.sources.append(d.sources[0].duplicate()),
+		"a negative timer": func(d): d.people[1].timer = -4,
+		"a negative ripening time": func(d): d.sources[0].regrow_at = -1,
+		"a broken route": func(d): d.people[0].path = [[1.0]],
+		"a broken event": func(d): d.events = [{"minute": 1}],
+		"a stock that is a list": func(d): d.sources[0].stock = [],
+	}
+	for what in breakers:
+		var data: Dictionary = JSON.parse_string(text)
+		data.minute = 5
+		breakers[what].call(data)
+		var target := _last_berry()
+		var before := JSON.stringify(target.to_dict())
+		check(not target.apply_dict(data) and JSON.stringify(target.to_dict()) == before, "a save with %s is refused, nothing changed" % what)
+	var far: Dictionary = JSON.parse_string(text)
+	far.sources[0].stock = 0
+	far.sources[0].regrow_at = 99999999
+	var late := _last_berry()
+	check(late.apply_dict(far) and late.sources[0].regrow_at == late.minute + Tuning.BERRY_REGROW, "a ripening time far in the future is brought in range")
+
+	var life: Life = main.life
+	var real_path := life.saves.path
+	life.saves.path = "user://selftest_world.json"
+	main.save_world()
+	main.save_world()
+	var minute: int = life.state.minute
+	var file := FileAccess.open(life.saves.path, FileAccess.WRITE)
+	file.store_string('{"version": 99, "people": []}')
+	file.close()
+	var loaded := life.load_saved()
+	check(loaded.get("minute", -1) == minute and life.refused != "", "a refused save falls back to the backup (%s)" % life.refused)
+	main.save_world()
+	main.save_world()
+	var kept := "user://" + life.refused
+	check(FileAccess.get_file_as_string(kept).contains("99"), "the refused file survives later saves")
+	DirAccess.remove_absolute(kept)
+	life.refused = ""
+	life.saves.path = real_path
+	await get_tree().process_frame
 
 ## A borrowed model with walk and idle but nothing for sleeping.
 func _check_borrowed_animation() -> void:
@@ -750,6 +942,8 @@ func _run() -> void:
 	await _check_continuity()
 	await _check_places()
 	await _check_berries()
+	await _check_idle()
+	await _check_save_safety()
 	await _check_borrowed_animation()
 	await _check_low_setting()
 	main.settings.quality = 1

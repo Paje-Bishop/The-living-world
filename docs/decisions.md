@@ -68,3 +68,21 @@ Contract proposed by ChatGPT (Dot) in the Build 8 review.
 | Nothing to be had | they go home and try again each minute; the card says why | forage, ask each other |
 | Looks | the bush shows berries while any are left (built-in model only) | fewer berries as it empties |
 | Older saves | load with a full bush | |
+
+## Build 10: between needs (all provisional)
+
+Contract proposed by ChatGPT (Dot) in the Build 9 review.
+
+| Choice | As built | Alternatives / doubt |
+|---|---|---|
+| With nothing pressing | sit, look around, or walk to the water's edge or the trees | talk, play, small chores, once they exist |
+| Length of a spell | 15 to 45 game minutes | shorter feels busier |
+| How often a walk | about 1 spell in 5, by day only | per-person habits |
+| Interruptions | thirst, hunger, bedtime and exhaustion take over on the next minute | finish the spell first |
+| Away from home | walk home before starting a new spell | stay out |
+| History | idle spells are not recorded | record visits once memories exist |
+| Damaged saves | refused whole, kept as `world.json.refused-N`, backup tried instead | tell the player more loudly than a title-screen line |
+| "Cannot reach" and "none ripe" | the card says which | |
+
+Scarcity measured on the island (7 game days, two people): with a serving every 480 or 600 minutes the
+bush is never bare; at 720 it is bare 3350 minutes and Mara waits 547. Left at 480.

@@ -17,7 +17,9 @@ Tab (or G) switches view. Esc pauses.
 
 In God View, buttons at the top pause, step and change the speed of time. Click a person for their card, with Follow and Close buttons. Moving the camera yourself stops following. Click the spring or the berry bush (or press B to jump to them) to see who is heading there and who used it last. The bush holds three servings and ripens another every eight game hours; water never runs out. Esc closes a card.
 
-People walk home and sleep at night.
+People walk home and sleep at night. With nothing pressing they sit, look around, or walk to the water's edge or the trees.
+
+A save the game cannot use is never overwritten: it is kept beside the world file as `world.json.refused-N`.
 
 The numbers that decide how the world feels (day length, needs, walk speed, light) are in `scripts/sim/tuning.gd`.
 

@@ -2,7 +2,7 @@ class_name PersonView
 extends Node3D
 ## How one person looks. Reads the world state and never changes it.
 ## Drop assets/models/person.glb in to replace the built-in figure; animations named
-## "idle", "walk", "drink", "eat" and "sleep" are played if the file has them.
+## "idle", "walk", "drink", "eat", "sit" and "sleep" are played if the file has them.
 
 var person: Dictionary
 var terrain: WorldTerrain
@@ -11,6 +11,7 @@ var body := Node3D.new()
 var animation: AnimationPlayer
 var _limbs: Array[Node3D] = []
 var _phase := 0.0
+var _look := 0.0
 
 func setup(p: Dictionary, t: WorldTerrain, library: ModelLibrary) -> void:
 	person = p
@@ -92,6 +93,12 @@ func refresh(delta: float, running: bool) -> void:
 	var walking: bool = String(person.activity).begins_with("walking") or person.activity == "going home"
 	var busy: bool = person.activity in ["drinking", "eating"]
 	var asleep: bool = person.activity == "sleeping"
+	var sitting: bool = person.activity == "sitting"
+	# Turning from side to side, only while time runs.
+	if running and person.activity == "looking around":
+		var tick := minf(delta, 0.1)
+		_look += tick * 1.3
+		body.rotation.y += cos(_look) * tick * 1.3
 	label.text = person.name + (" (asleep)" if asleep else "")
 	label.position.y = 0.9 if asleep else 2.15
 	if walking and Vector2(move.x, move.z).length() > 0.02:
@@ -100,6 +107,8 @@ func refresh(delta: float, running: bool) -> void:
 		var clip := "walk" if walking else (("drink" if person.activity == "drinking" else "eat") if busy else "idle")
 		if asleep:
 			clip = "sleep"
+		elif sitting and animation.has_animation("sit"):
+			clip = "sit"
 		# A model with no sleeping animation is laid down instead.
 		var lay: bool = asleep and not animation.has_animation("sleep")
 		body.rotation.x = -PI / 2.0 if lay else 0.0
@@ -120,6 +129,12 @@ func refresh(delta: float, running: bool) -> void:
 	var swing := sin(_phase) * 0.55 if walking else 0.0
 	for i in _limbs.size():
 		_limbs[i].rotation.x = swing * (1.0 if i % 3 == 0 else -1.0)
+		# The first two joints are the legs: out in front and apart, knees wide. Arms prop them up.
+		var splay := 0.0
+		if sitting:
+			_limbs[i].rotation.x = PI / 2.0 if i < 2 else -0.6
+			splay = (0.75 if i == 0 else -0.75) if i < 2 else 0.0
+		_limbs[i].rotation.y = splay
 	var lean := -PI / 2.0 if asleep else (-0.5 if busy else 0.0)
 	body.rotation.x = lerpf(body.rotation.x, lean, minf(1.0, delta * 5.0))
-	body.position.y = lerpf(body.position.y, 0.2 if asleep else 0.0, minf(1.0, delta * 5.0))
+	body.position.y = lerpf(body.position.y, 0.2 if asleep else (-0.72 if sitting else 0.0), minf(1.0, delta * 5.0))

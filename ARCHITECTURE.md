@@ -6,7 +6,7 @@ materials or cameras. Everything you see only *reads* it. Replace any picture an
 | To upgrade | Change | Game logic affected |
 |---|---|---|
 | A tree, rock, spring or flower | drop a file in `assets/models` | none |
-| A person | `assets/models/person.glb` with `idle`, `walk`, `drink` animations | none |
+| A person | `assets/models/person.glb` with `idle`, `walk`, `drink`, `eat`, `sit`, `sleep` animations | none |
 | Surfaces | replace a file in `assets/textures` with a sharper one | none |
 | Lighting and water | `shaders/`, `_light_for_time()` in `main.gd` | none |
 | Stronger computer | switch `renderer/rendering_method` to `forward_plus`, add a higher quality setting | none, but shaders need a visual check |

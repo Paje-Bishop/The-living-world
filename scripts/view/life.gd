@@ -21,6 +21,8 @@ var bushes := {}
 var following := false
 var saves := SaveGame.new()
 var _since_save := 0.0
+## Name of a save that could not be used and was set aside. Empty normally.
+var refused := ""
 
 func setup(terrain: WorldTerrain, scenery: Scenery) -> void:
 	_terrain = terrain
@@ -35,6 +37,7 @@ func setup(terrain: WorldTerrain, scenery: Scenery) -> void:
 	state.add_person("person-1", "Mara", -9124, camp, 58, 30, 10)
 	state.add_person("person-2", "Ivo", -11415, _open_spot(terrain, Vector2(-9, 7)), 20, 57, 30)
 	state.add_source("berries-1", berries, "food")
+	_add_landmarks(terrain, scenery, camp)
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = scenery.library.mesh("spring")
 	mesh.position = Vector3(spring.x, terrain.height_at(spring.x, spring.y), spring.y)
@@ -51,6 +54,28 @@ func setup(terrain: WorldTerrain, scenery: Scenery) -> void:
 		add_child(view)
 		view.setup(p, terrain, scenery.library)
 		views.append(view)
+
+## Two places to walk to from camp: the water's edge and the nearest trees.
+func _add_landmarks(terrain: WorldTerrain, scenery: Scenery, camp: Vector2) -> void:
+	var toward := (WorldTerrain.LAKE - camp).normalized()
+	var shore := camp
+	for r in range(1, 30):
+		var at := (camp + toward * r).round()
+		if terrain.height_at(at.x, at.y) < 0.35:
+			break
+		# The bank slopes, so this allows more than _open_spot does.
+		if not navigation.grid.is_point_solid(Vector2i(at)) and terrain.steepness_at(at.x, at.y) < 0.6:
+			shore = at
+	if shore != camp and not navigation.path(camp, shore).is_empty():
+		state.add_landmark("shore", shore, "walking to the water's edge", "watching the water")
+	var nearest := Vector2.INF
+	for t in scenery.tree_positions:
+		if camp.distance_to(Vector2(t.x, t.z)) < camp.distance_to(nearest):
+			nearest = Vector2(t.x, t.z)
+	if nearest != Vector2.INF:
+		var edge := _open_spot(terrain, nearest.move_toward(camp, 3.0))
+		if not navigation.path(camp, edge).is_empty():
+			state.add_landmark("trees", edge, "walking to the trees", "looking at the trees")
 
 func _without_last_surface(full: Mesh) -> ArrayMesh:
 	var bare := ArrayMesh.new()
@@ -74,13 +99,22 @@ func _open_spot(terrain: WorldTerrain, near: Vector2) -> Vector2:
 				return at
 	return near
 
-func load_saved() -> bool:
-	var data := saves.read()
-	if data.is_empty() or not state.apply_dict(data):
-		return false
-	for v in views:
-		v.snap()
-	return true
+## Loads the newest save that works and returns it; empty if none did. A file that cannot be
+## used is kept under another name.
+func load_saved() -> Dictionary:
+	for candidate in [saves.path, saves.path + ".bak"]:
+		if not FileAccess.file_exists(candidate):
+			continue
+		var data := saves.parse(candidate)
+		if not data.is_empty() and state.apply_dict(data):
+			for v in views:
+				v.snap()
+			return data
+		var kept := saves.set_aside(candidate)
+		if kept != "":
+			refused = kept.get_file()
+			push_warning("Save could not be used; kept as " + refused)
+	return {}
 
 func save(extra := {}) -> void:
 	var data := state.to_dict()
@@ -157,7 +191,8 @@ func select_next() -> void:
 
 func describe(v: PersonView) -> String:
 	var p := v.person
-	var lines := ["%s, %d" % [p.name, state.age(p)], String(p.activity).capitalize()]
+	var doing := String(p.activity)
+	var lines := ["%s, %d" % [p.name, state.age(p)], doing.left(1).to_upper() + doing.substr(1)]
 	var why := state.why_text(p)
 	if why != "":
 		lines.append(why)

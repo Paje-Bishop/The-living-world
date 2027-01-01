@@ -16,6 +16,8 @@ var minute := START_MINUTE
 var people: Array[Dictionary] = []
 var sources: Array[Dictionary] = []
 var events: Array[Dictionary] = []
+## Places worth a walk when there is nothing else to do. Part of the island, so not saved.
+var landmarks: Array[Dictionary] = []
 ## Given (from, to), returns points to walk through. Empty means no way there.
 var find_path := func(from: Vector2, to: Vector2) -> PackedVector2Array: return PackedVector2Array([from, to])
 
@@ -47,6 +49,9 @@ func add_source(id: String, position: Vector2, place := "water") -> Dictionary:
 		s.merge({"capacity": Tuning.BERRY_STOCK, "stock": Tuning.BERRY_STOCK, "regrow_at": 0})
 	sources.append(s)
 	return s
+
+func add_landmark(id: String, position: Vector2, going: String, doing: String) -> void:
+	landmarks.append({"id": id, "position": position, "going": going, "doing": doing})
 
 ## Move time forward. Whole minutes are processed one at a time so nothing is skipped.
 func advance(game_minutes: float) -> void:
@@ -109,6 +114,59 @@ func _live(p: Dictionary) -> void:
 			_walk(p)
 		elif unmet != "":
 			_wait(p, unmet)
+		else:
+			_pass_time(p)
+
+## Nothing pressing. Carry on with the current spell, or pick the next one. Anything above
+## in _live (a need, bedtime) takes over on the very next minute.
+func _pass_time(p: Dictionary) -> void:
+	var spot := _landmark(p.target)
+	if not spot.is_empty() and p.activity == spot.going:
+		_walk(p)
+	elif p.timer > 0 and is_idling(p):
+		p.timer -= 1
+		if p.timer <= 0:
+			p.activity = "idle"
+			p.target = ""
+	else:
+		_choose_idle(p)
+
+## Sitting, looking around, or stopped at a landmark.
+func is_idling(p: Dictionary) -> bool:
+	if p.activity in ["sitting", "looking around"]:
+		return true
+	return landmarks.any(func(l): return l.id == p.target and l.doing == p.activity)
+
+## The choice comes only from who they are and the minute, so a reload changes nothing.
+func _choose_idle(p: Dictionary) -> void:
+	p.target = ""
+	p.timer = 0
+	if not _at_home(p):
+		var back: PackedVector2Array = find_path.call(p.position, p.home)
+		if not back.is_empty():
+			p.path = back
+			p.activity = "going home"
+			_walk(p)
+			return
+	var roll: int = rand_from_seed(hash("%s:%d" % [p.id, minute]))[0]
+	var length := Tuning.IDLE_MIN + (roll / 97) % (Tuning.IDLE_MAX - Tuning.IDLE_MIN + 1)
+	if _at_home(p) and not is_night() and not landmarks.is_empty() and roll % Tuning.STROLL_ONE_IN == 0:
+		var spot: Dictionary = landmarks[(roll / 7) % landmarks.size()]
+		var way: PackedVector2Array = find_path.call(p.position, spot.position)
+		if not way.is_empty():
+			p.path = way
+			p.target = spot.id
+			p.activity = spot.going
+			p.timer = length  # counts down once they are there
+			return
+	p.activity = "sitting" if (roll / 11) % 2 == 0 else "looking around"
+	p.timer = length
+
+func _landmark(id: String) -> Dictionary:
+	for l in landmarks:
+		if l.id == id:
+			return l
+	return {}
 
 ## Nothing to be had. They go home and try again each minute, rather than stand where they stopped.
 func _wait(p: Dictionary, key: String) -> void:
@@ -231,7 +289,8 @@ func _walk(p: Dictionary) -> void:
 		return
 	if p.need == "":
 		if path.is_empty():
-			p.activity = "idle"
+			var spot := _landmark(p.target)
+			p.activity = spot.doing if not spot.is_empty() and p.activity == spot.going else "idle"
 		return
 	var need: Dictionary = NEEDS[p.need]
 	var s := _source(p.target)
@@ -283,9 +342,14 @@ func why_text(p: Dictionary) -> String:
 		return "Because of " + String(p.need)
 	for key in NEEDS:
 		if p[key] >= NEEDS[key].at:
-			var stocked := sources.any(func(s): return s.place == NEEDS[key].place and _has_serving(s))
-			if not stocked or p.activity == NEEDS[key].searching:
-				return "Wants %s, but there is none to be had" % NEEDS[key].place
+			var place: String = NEEDS[key].place
+			if not sources.any(func(src): return src.place == place and _has_serving(src)):
+				return "Wants %s, but %s" % [place, "none is ripe" if place == "food" else "there is none to be had"]
+			# There is some, yet they are not on their way to it: no route.
+			if p.activity == NEEDS[key].searching or p.activity == "going home":
+				return "Wants %s, but cannot reach any" % place
+	if is_idling(p):
+		return "Nothing needs doing right now"
 	return ""
 
 ## Plain facts about one spring or bush. Empty for an unknown id.
@@ -353,16 +417,8 @@ func to_dict() -> Dictionary:
 ## What someone was doing carries on, along the same route if the save has one. Saves from
 ## before activities were kept still load: those people simply decide again.
 func apply_dict(data: Variant) -> bool:
-	if not data is Dictionary or int(data.get("version", 0)) != SAVE_VERSION or not data.get("people") is Array:
+	if not _is_usable(data):
 		return false
-	for entry in data.people:
-		if not entry is Dictionary or not entry.has_all(["id", "x", "z"]):
-			return false
-	if not data.get("sources", []) is Array:
-		return false
-	for entry in data.get("sources", []):
-		if not entry is Dictionary or not entry.has_all(["id", "stock", "regrow_at"]):
-			return false
 	minute = int(data.get("minute", START_MINUTE))
 	_restock(data.get("sources", []))
 	for entry in data.people:
@@ -381,6 +437,54 @@ func apply_dict(data: Variant) -> bool:
 		events.append(e)
 	return true
 
+static func _is_number(v: Variant) -> bool:
+	return (v is float or v is int) and is_finite(v)
+
+## Each named field, where present, is a number (or text).
+static func _all_numbers(entry: Dictionary, keys: Array) -> bool:
+	return keys.all(func(k): return not entry.has(k) or _is_number(entry[k]))
+
+static func _all_text(entry: Dictionary, keys: Array) -> bool:
+	return keys.all(func(k): return not entry.has(k) or entry[k] is String)
+
+## A list of records, each with the required keys and an id nobody else in the list has.
+static func _records(list: Variant, required: Array) -> bool:
+	if not list is Array:
+		return false
+	var seen := {}
+	for entry in list:
+		if not entry is Dictionary or not entry.has_all(required) or not entry.id is String or seen.has(entry.id):
+			return false
+		seen[entry.id] = true
+	return true
+
+func _is_usable(data: Variant) -> bool:
+	if not data is Dictionary or not _is_number(data.get("version")) or int(data.version) != SAVE_VERSION:
+		return false
+	if not _all_numbers(data, ["minute"]) or data.get("minute", 0) < 0:
+		return false
+	if not _records(data.get("people"), ["id", "x", "z"]) or not _records(data.get("sources", []), ["id", "stock", "regrow_at"]):
+		return false
+	for entry in data.people:
+		if not _all_numbers(entry, ["x", "z", "home_x", "home_z", "birth_day", "thirst", "hunger", "tiredness", "slept_from", "timer"]):
+			return false
+		if entry.get("timer", 0) < 0 or not _all_text(entry, ["activity", "need", "target", "why"]) or not entry.get("path", []) is Array:
+			return false
+		for point in entry.get("path", []):
+			if not point is Array or point.size() != 2 or not point.all(_is_number):
+				return false
+	for entry in data.get("sources", []):
+		if not _all_numbers(entry, ["stock", "regrow_at"]) or entry.regrow_at < 0:
+			return false
+	if not data.get("events", []) is Array:
+		return false
+	for e in data.get("events", []):
+		if not e is Dictionary or not e.has_all(["minute", "before", "after", "person", "type", "source"]):
+			return false
+		if not _all_numbers(e, ["minute", "before", "after"]) or not _all_text(e, ["person", "type", "source"]):
+			return false
+	return true
+
 ## Saves from before berries ran out have no stock: those bushes start full.
 func _restock(saved: Array) -> void:
 	for s in sources:
@@ -392,7 +496,9 @@ func _restock(saved: Array) -> void:
 			if entry.id == s.id:
 				s.stock = clampi(int(entry.stock), 0, s.capacity)
 				if s.stock < s.capacity:
-					s.regrow_at = int(entry.regrow_at) if int(entry.regrow_at) > 0 else minute + Tuning.BERRY_REGROW
+					# Never longer than one regrowth away, whatever the file says.
+					var due := int(entry.regrow_at) if int(entry.regrow_at) > 0 else minute + Tuning.BERRY_REGROW
+					s.regrow_at = mini(due, minute + Tuning.BERRY_REGROW)
 
 func _resume(p: Dictionary, entry: Dictionary) -> void:
 	p.activity = String(entry.get("activity", "idle"))
@@ -410,6 +516,13 @@ func _resume(p: Dictionary, entry: Dictionary) -> void:
 			goal = s.position
 	elif p.activity == "going home":
 		goal = p.home
+	elif p.activity.begins_with("walking to the "):
+		var spot := _landmark(p.target)
+		if not spot.is_empty() and spot.going == p.activity:
+			goal = spot.position
+		else:
+			p.activity = "idle"
+			p.target = ""
 	if goal != null:
 		p.path = find_path.call(p.position, goal)
 		# Keep the saved route, as long as there is still a way and it ends at the same place.
