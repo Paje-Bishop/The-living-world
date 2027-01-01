@@ -67,9 +67,7 @@ func _ready() -> void:
 	ui.time_step.connect(step_time)
 	ui.time_speed.connect(change_speed)
 	ui.follow.connect(toggle_follow)
-	ui.close_person.connect(func():
-		life.selected = null
-		life.following = false)
+	ui.close_person.connect(func(): life.clear_selection())
 	apply_settings(false)
 	set_mode(Mode.TITLE)
 	if testing:
@@ -81,7 +79,7 @@ func _make_inputs() -> void:
 		"look_left": [KEY_LEFT], "look_right": [KEY_RIGHT], "look_up": [KEY_UP], "look_down": [KEY_DOWN],
 		"run": [KEY_SHIFT], "jump": [KEY_SPACE], "switch_view": [KEY_TAB, KEY_G], "pause": [KEY_ESCAPE],
 		"zoom_in": [KEY_E, KEY_EQUAL], "zoom_out": [KEY_Q, KEY_MINUS],
-		"time_stop": [KEY_T], "time_step": [KEY_Y], "time_slower": [KEY_BRACKETLEFT], "time_faster": [KEY_BRACKETRIGHT], "follow": [KEY_F], "next_person": [KEY_N],
+		"time_stop": [KEY_T], "time_step": [KEY_Y], "time_slower": [KEY_BRACKETLEFT], "time_faster": [KEY_BRACKETRIGHT], "follow": [KEY_F], "next_person": [KEY_N], "next_place": [KEY_B],
 	}
 	for action in keys:
 		if InputMap.has_action(action):
@@ -221,7 +219,7 @@ func set_mode(next: Mode) -> void:
 			ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  Space jump  ·  Tab God View  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
 		Mode.GOD:
 			ui.show_only(null)
-			ui.hint.text = "WASD move  ·  drag or arrows turn  ·  scroll or Q/E zoom  ·  click a person  ·  F follow  ·  T stop time  ·  [ ] speed  ·  Tab return  ·  Esc pause"
+			ui.hint.text = "WASD move  ·  drag or arrows turn  ·  scroll or Q/E zoom  ·  click people, water, food  ·  B places  ·  F follow  ·  T stop time  ·  [ ] speed  ·  Tab return  ·  Esc pause"
 	ui.crosshair.visible = mode == Mode.WALK
 
 func _process(delta: float) -> void:
@@ -258,10 +256,16 @@ func _show_status() -> void:
 	ui.clock.visible = playing
 	var pace := "stopped" if not life.running else "x%d" % int(life.speed())
 	ui.clock.text = "%s   %s" % [life.state.clock_text(), pace]
-	ui.person_card.visible = mode == Mode.GOD and life.selected != null
+	ui.person_card.visible = mode == Mode.GOD and (life.selected != null or life.selected_place != "")
+	life.marker.visible = mode == Mode.GOD and life.selected_place != ""
+	ui.follow_button.visible = life.selected != null
 	if ui.person_card.visible:
-		ui.person_text.text = life.describe(life.selected)
+		if life.selected == null:
+			ui.person_text.text = life.describe_place(life.selected_place)
+		else:
+			ui.person_text.text = life.describe(life.selected)
 		ui.follow_button.text = "Stop following (F)" if life.following else "Follow (F)"
+		ui.person_card.reset_size()
 	# The mouse is busy looking around on foot, so buttons only appear from above.
 	ui.time_bar.visible = mode == Mode.GOD
 	ui.play_button.text = "Pause" if life.running else "Play"
@@ -280,6 +284,7 @@ func change_speed(by: int) -> void:
 	life.speed_index = clampi(life.speed_index + by, 0, Life.SPEEDS.size() - 1)
 
 func toggle_follow() -> void:
+	life.selected_place = ""
 	if life.selected == null and not life.views.is_empty():
 		life.selected = life.views[0]
 		life.following = true
@@ -293,6 +298,29 @@ func person_at(screen: Vector2) -> PersonView:
 		if not god.camera.is_position_behind(point) and god.camera.unproject_position(point).distance_to(screen) < 45.0:
 			return v
 	return null
+
+## The spring or bush drawn nearest the clicked point, if any is close. Empty if none.
+func place_at(screen: Vector2) -> String:
+	var best := ""
+	var nearest := 45.0
+	for s in life.state.sources:
+		var point := life.place_position(s) + Vector3(0, 0.4, 0)
+		if not god.camera.is_position_behind(point):
+			var gap := god.camera.unproject_position(point).distance_to(screen)
+			if gap < nearest:
+				best = s.id
+				nearest = gap
+	return best
+
+## People come first: someone drinking stands right by the spring.
+func select_at(screen: Vector2) -> void:
+	var person := person_at(screen)
+	var place := "" if person != null else place_at(screen)
+	life.clear_selection()
+	if place != "":
+		life.select_place(place)
+	else:
+		life.selected = person
 
 func _unhandled_input(event: InputEvent) -> void:
 	var playing := mode == Mode.WALK or mode == Mode.GOD
@@ -308,12 +336,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		toggle_follow()
 	elif mode == Mode.GOD and event.is_action_pressed("next_person"):
 		life.select_next()
+	elif mode == Mode.GOD and event.is_action_pressed("next_place"):
+		god.focus = life.next_place()
 	elif event.is_action_pressed("pause") and ui.settings_panel.visible:
 		ui.close_settings()
-	elif mode == Mode.GOD and life.selected != null and event.is_action_pressed("pause"):
+	elif mode == Mode.GOD and (life.selected != null or life.selected_place != "") and event.is_action_pressed("pause"):
 		# Esc puts the card away first; a second press pauses.
-		life.selected = null
-		life.following = false
+		life.clear_selection()
 	elif event.is_action_pressed("pause"):
 		if mode == Mode.WALK or mode == Mode.GOD:
 			paused_from = mode
@@ -336,8 +365,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.pressed:
 				_press_at = event.position
 			elif event.position.distance_to(_press_at) < 8.0:
-				life.selected = person_at(event.position)
-				life.following = false
+				select_at(event.position)
 		elif event is InputEventMouseButton and event.pressed:
 			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 				god.zoom(-0.08)

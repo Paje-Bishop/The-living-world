@@ -12,11 +12,17 @@ var running := true
 var held := false
 var speed_index := 0
 var selected: PersonView
+## The spring or bush being looked at, by id. Empty when none. Never set together with a person.
+var selected_place := ""
+var marker: MeshInstance3D
+var _terrain: WorldTerrain
 var following := false
 var saves := SaveGame.new()
 var _since_save := 0.0
 
 func setup(terrain: WorldTerrain, scenery: Scenery) -> void:
+	_terrain = terrain
+	_make_marker()
 	navigation.build(terrain, scenery.tree_positions)
 	state.find_path = navigation.path
 	var spring := _open_spot(terrain, Vector2(-7, -5))
@@ -77,7 +83,49 @@ func _process(delta: float) -> void:
 	for v in views:
 		v.refresh(delta * maxf(1.0, pace), running and not held)
 
+func _make_marker() -> void:
+	var ring := TorusMesh.new()
+	ring.inner_radius = 1.5
+	ring.outer_radius = 1.75
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1.0, 0.85, 0.55)
+	marker = MeshInstance3D.new()
+	marker.mesh = ring
+	marker.material_override = mat
+	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	marker.visible = false
+	add_child(marker)
+
+func place_position(source: Dictionary) -> Vector3:
+	var at: Vector2 = source.position
+	return Vector3(at.x, _terrain.height_at(at.x, at.y), at.y)
+
+func select_place(id: String) -> void:
+	selected = null
+	following = false
+	selected_place = id
+	for s in state.sources:
+		if s.id == id:
+			marker.position = place_position(s) + Vector3(0, 0.25, 0)
+
+## The next spring or bush, as a position to look at.
+func next_place() -> Vector3:
+	var i := -1
+	for k in state.sources.size():
+		if state.sources[k].id == selected_place:
+			i = k
+	var s: Dictionary = state.sources[(i + 1) % state.sources.size()]
+	select_place(s.id)
+	return place_position(s)
+
+func clear_selection() -> void:
+	selected = null
+	selected_place = ""
+	following = false
+
 func select_next() -> void:
+	selected_place = ""
 	var i := views.find(selected)
 	selected = views[(i + 1) % views.size()]
 	following = true
@@ -99,3 +147,7 @@ func describe(v: PersonView) -> String:
 				break
 	lines.append("N  next person   Esc  close")
 	return "\n".join(lines)
+
+## What a spring or bush is, who wants it and who used it last.
+func describe_place(id: String) -> String:
+	return "\n".join(state.place_lines(id) + ["B  next place   Esc  close"])

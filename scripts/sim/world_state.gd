@@ -254,6 +254,44 @@ func why_text(p: Dictionary) -> String:
 		return "Because of " + String(p.need)
 	return ""
 
+## Plain facts about one spring or bush. Empty for an unknown id.
+func place_lines(id: String) -> Array[String]:
+	var lines: Array[String] = []
+	var s := _source(id)
+	if s.is_empty():
+		return lines
+	var water: bool = s.place == "water"
+	lines.append("Spring" if water else "Berry bush")
+	lines.append("Water to drink" if water else "Berries to eat")
+	lines.append("Never runs out" if s.available else "Nothing here right now")
+	var users := 0
+	for p in people:
+		if p.target != id or not NEEDS.has(p.need):
+			continue
+		var doing: String = NEEDS[p.need].doing
+		if p.activity == doing:
+			lines.append("%s is %s here, because of %s" % [p.name, doing, p.need])
+		else:
+			lines.append("%s is on the way, because of %s" % [p.name, p.need])
+		users += 1
+	if users == 0:
+		lines.append("Nobody is heading here")
+	var shown := 0
+	for i in range(events.size() - 1, -1, -1):
+		var e: Dictionary = events[i]
+		if e.source == id:
+			lines.append("%s %s: %s" % [_name_of(e.person), e.type, time_text(e.minute)])
+			shown += 1
+			if shown == 3:
+				break
+	return lines
+
+func _name_of(id: String) -> String:
+	for p in people:
+		if p.id == id:
+			return p.name
+	return "Someone"
+
 # ---- Saving -----------------------------------------------------------------
 
 func to_dict() -> Dictionary:
@@ -261,12 +299,13 @@ func to_dict() -> Dictionary:
 	for p in people:
 		saved_people.append({"id": p.id, "name": p.name, "birth_day": p.birth_day, "thirst": p.thirst, "hunger": p.hunger,
 			"tiredness": p.tiredness, "slept_from": p.slept_from, "why": p.why, "activity": p.activity, "need": p.need,
-			"target": p.target, "timer": p.timer, "x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y})
+			"target": p.target, "timer": p.timer, "x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y,
+			"path": Array(p.path).map(func(v: Vector2): return [v.x, v.y])})
 	return {"version": SAVE_VERSION, "minute": minute, "people": saved_people, "events": events.duplicate(true)}
 
 ## Applies a save on top of a freshly set up world. Returns false, changing nothing, if it is not usable.
-## What someone was doing carries on. Routes are worked out again. Saves from before
-## activities were kept still load: those people simply decide again.
+## What someone was doing carries on, along the same route if the save has one. Saves from
+## before activities were kept still load: those people simply decide again.
 func apply_dict(data: Variant) -> bool:
 	if not data is Dictionary or int(data.get("version", 0)) != SAVE_VERSION or not data.get("people") is Array:
 		return false
@@ -308,6 +347,12 @@ func _resume(p: Dictionary, entry: Dictionary) -> void:
 		goal = p.home
 	if goal != null:
 		p.path = find_path.call(p.position, goal)
+		# Keep the saved route, as long as there is still a way and it ends at the same place.
+		var kept := PackedVector2Array()
+		for point in entry.get("path", []):
+			kept.append(Vector2(point[0], point[1]))
+		if not p.path.is_empty() and not kept.is_empty() and kept[-1].distance_to(goal) < 0.01:
+			p.path = kept
 		# No way there any more: stop and decide again.
 		if p.path.is_empty():
 			p.activity = "idle"

@@ -43,3 +43,13 @@ All **provisional**: nobody has agreed to them yet. Numbers live in `scripts/sim
 | Night length | about 8 or 9 real minutes at x1 | likely feel risk: use x20, or skip ahead automatically |
 
 All numbers are in `scripts/sim/tuning.gd`.
+
+## Build 8: looking at places (all provisional)
+
+| Choice | As built | Alternatives / doubt |
+|---|---|---|
+| Selecting | click, or B to jump to the next one; a person wins over a place when both are under the pointer | hover labels |
+| Card | what it is, "Never runs out", who is heading there and why, last three uses | floating icons in the world |
+| Marker | plain ring, only while selected | outline shader |
+| Saved routes | walkers keep their route through a save, if there is still a way to the same place | recompute, accepting a small step back |
+| Advance to dawn | not built; time speeds stay in the player's hands | optional button later |

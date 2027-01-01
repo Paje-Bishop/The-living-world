@@ -366,7 +366,7 @@ func _check_rest() -> void:
 		"a week alone: both sleep nightly (%s) and nobody is left starving (worst need %d)" % [str(nights), worst])
 
 	# And what you see.
-	real.minute = 23 * 60
+	real.minute = real.day() * 1440 + 23 * 60  # later, never earlier: screenshots show dates
 	for person in real.people:
 		person.thirst = 0
 		person.hunger = 0
@@ -387,7 +387,154 @@ func _check_rest() -> void:
 	check(main.mode == main.Mode.PAUSED, "a second Esc pauses")
 	await tap(KEY_ESCAPE)
 	await tap(KEY_TAB)
-	real.minute = 10 * 60
+	real.minute = (real.day() + 1) * 1440 + 10 * 60
+
+## Two identical worlds: one carries on, the other is saved and reloaded first.
+func _twin(source_of_paths: Callable, spot: Vector2) -> WorldState:
+	var w := WorldState.new()
+	w.find_path = source_of_paths
+	w.add_source("w", spot + Vector2(9, 4))
+	w.add_source("f", spot + Vector2(-8, 3), "food")
+	var p := w.add_person("a", "A", 0, spot, 0, 0, 80)
+	p.position = spot + Vector2(11, 9)
+	w.add_person("b", "B", 0, spot, 40, 45, 50)
+	w.minute = 21 * 60 - 1
+	return w
+
+func _same_after_reload(paths: Callable, spot: Vector2, after: int, thirsty_later: bool) -> Array:
+	var on := _twin(paths, spot)
+	on.advance(after)
+	var back := _twin(paths, spot)
+	back.apply_dict(JSON.parse_string(JSON.stringify(on.to_dict())))
+	var doing: String = on.people[0].activity
+	if thirsty_later:
+		on.people[0].thirst = 84
+		back.people[0].thirst = 84
+	var same := true
+	for i in 600:
+		on.step()
+		back.step()
+		if JSON.stringify(on.to_dict()) != JSON.stringify(back.to_dict()):
+			same = false
+			break
+	return [same, doing, on.events]
+
+func _check_continuity() -> void:
+	var real: WorldState = main.life.state
+	var open := Vector2.ZERO
+	var found: Array = main.life.navigation.path(Vector2(8, 3), Vector2(-7, -5))
+	check(not found.is_empty(), "the island has a route to test with")
+	if not found.is_empty():
+		open = found[found.size() / 2].round()
+	var straight := func(from: Vector2, to: Vector2) -> PackedVector2Array: return PackedVector2Array([from, to])
+	for paths in [["open ground", straight, Vector2.ZERO], ["the island", real.find_path, open]]:
+		var walking := _same_after_reload(paths[1], paths[2], 3, false)
+		check(walking[0] and walking[1] == "walking home to sleep", "%s: saved mid-walk, the next ten hours play out the same (%s)" % [paths[0], walking[1]])
+		var asleep := _same_after_reload(paths[1], paths[2], 60, true)
+		var drank: bool = asleep[2].any(func(e): return e.type == "drank" and e.person == "a")
+		check(asleep[0] and asleep[1] == "sleeping" and drank, "%s: saved asleep, then woken by thirst, plays out the same" % paths[0])
+	await get_tree().process_frame
+
+## Clicking a spring or bush.
+func _check_places() -> void:
+	var life: Life = main.life
+	var state := life.state
+	var mara: Dictionary = state.people[0]
+	mara.need = "thirst"
+	mara.target = "spring-1"
+	mara.activity = "walking to water"
+	var said := "\n".join(state.place_lines("spring-1"))
+	check(said.begins_with("Spring") and "Mara is on the way, because of thirst" in said and "Never runs out" in said, "the spring says who is coming and why")
+	check(state.place_lines("nothing").is_empty(), "an unknown place says nothing")
+	mara.need = ""
+	mara.target = ""
+	mara.activity = "idle"
+	life.running = false
+	for v in life.views:
+		v.snap()
+	await tap(KEY_TAB)
+	main.god.focus = life.place_position(state.sources[1])
+	main.god.distance = 16.0
+	main.god.pitch = 1.0
+	for p in state.people:
+		p.position = (state.sources[1].position as Vector2) + Vector2(25, 25)
+	for v in life.views:
+		v.snap()
+	await frames(20)
+	var at: Vector2 = main.god.camera.unproject_position(life.place_position(state.sources[1]) + Vector3(0, 0.4, 0))
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.position = at
+		e.global_position = at
+		e.pressed = down
+		get_viewport().push_input(e, true)
+		await frames(3)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(life.selected_place == "berries-1" and main.ui.person_card.visible and "Berry bush" in main.ui.person_text.text
+		and not main.ui.follow_button.visible and life.marker.visible, "clicking the bush opens its card and marks it")
+	await shot("14_place")
+	await tap(KEY_ESCAPE)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(main.mode == main.Mode.GOD and life.selected_place == "" and not life.marker.visible, "Esc closes the place card")
+	await tap(KEY_B)
+	check(life.selected_place == "spring-1" and main.god.focus.distance_to(life.place_position(state.sources[0])) < 1.0, "B looks at the spring")
+	await tap(KEY_N)
+	check(life.selected != null and life.selected_place == "", "choosing a person puts the place away")
+	life.clear_selection()
+	life.running = true
+	await tap(KEY_TAB)
+
+## A borrowed model with walk and idle but nothing for sleeping.
+func _check_borrowed_animation() -> void:
+	var model := Node3D.new()
+	var limb := Node3D.new()
+	limb.name = "Limb"
+	model.add_child(limb)
+	var player := AnimationPlayer.new()
+	player.name = "AnimationPlayer"
+	model.add_child(player)
+	var clips := AnimationLibrary.new()
+	for clip in ["idle", "walk"]:
+		var a := Animation.new()
+		a.length = 1.0
+		a.loop_mode = Animation.LOOP_LINEAR
+		var track := a.add_track(Animation.TYPE_VALUE)
+		a.track_set_path(track, "Limb:position:x")
+		a.track_insert_key(track, 0.0, 0.0 if clip == "idle" else 1.0)
+		a.track_insert_key(track, 0.5, 0.0 if clip == "idle" else 2.0)
+		clips.add_animation(clip, a)
+	player.add_animation_library("", clips)
+	add_child(model)
+	var view := PersonView.new()
+	add_child(view)
+	var person := {"id": "x", "name": "X", "position": Vector2.ZERO, "activity": "idle"}
+	view.setup(person, main.terrain, ModelLibrary.new())
+	view.animation = player
+	person.activity = "walking to water"
+	view.refresh(0.1, true)
+	var walked := player.current_animation == "walk" and player.is_playing()
+	person.activity = "sleeping"
+	view.refresh(0.1, true)
+	player.advance(0.3)
+	check(walked and not player.is_playing() and limb.position.x == 0.0 and view.body.rotation.x < -1.4,
+		"a model with no sleeping animation lies still")
+	person.activity = "walking to food"
+	view.refresh(0.1, true)
+	check(player.current_animation == "walk" and player.is_playing() and view.body.rotation.x == 0.0, "and gets up walking")
+	# Left to play by itself: still while time is stopped, moving again after.
+	view.refresh(0.1, false)
+	await get_tree().process_frame
+	var held_at := player.current_animation_position
+	await get_tree().create_timer(0.3).timeout
+	var stayed := is_equal_approx(player.current_animation_position, held_at)
+	view.refresh(0.1, true)
+	await get_tree().create_timer(0.3).timeout
+	check(stayed and not is_equal_approx(player.current_animation_position, held_at), "its animation stops when time stops, and resumes")
+	view.queue_free()
+	model.queue_free()
 
 func _check_low_setting() -> void:
 	main.set_mode(main.Mode.WALK)
@@ -496,6 +643,9 @@ func _run() -> void:
 	await _check_food_and_saving()
 	await _check_build_3_findings()
 	await _check_rest()
+	await _check_continuity()
+	await _check_places()
+	await _check_borrowed_animation()
 	await _check_low_setting()
 	main.settings.quality = 1
 	main.apply_settings(false)

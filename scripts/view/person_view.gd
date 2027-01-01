@@ -104,7 +104,15 @@ func refresh(delta: float, running: bool) -> void:
 		var lay: bool = asleep and not animation.has_animation("sleep")
 		body.rotation.x = -PI / 2.0 if lay else 0.0
 		body.position.y = 0.2 if lay else 0.0
-		if animation.has_animation(clip) and animation.current_animation != clip:
+		# The model's clips stop when time does.
+		animation.speed_scale = 1.0 if running else 0.0
+		if lay:
+			# Hold the first frame of standing still, so a walk does not carry on lying down.
+			if animation.is_playing() and animation.has_animation("idle"):
+				animation.play("idle")
+				animation.seek(0.0, true)
+			animation.pause()
+		elif animation.has_animation(clip) and (animation.current_animation != clip or not animation.is_playing()):
 			animation.play(clip)
 		return
 	if running and walking:
