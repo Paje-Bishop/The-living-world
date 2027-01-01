@@ -672,6 +672,7 @@ func _check_idle() -> void:
 	var differ := false
 	for i in 1440:
 		_rested_step(alone)
+		pair.met["a|b"] = pair.minute + 1  # they have just met, so neither stops for the other
 		_rested_step(pair)
 		independent = independent and alone.people[0].activity == pair.people[0].activity and alone.people[0].position == pair.people[0].position
 		differ = differ or pair.people[0].activity != pair.people[1].activity
@@ -1101,7 +1102,7 @@ func _check_eating_by_hand() -> void:
 func _check_old_worlds_and_version() -> void:
 	var saves := SaveGame.new()
 	saves.path = "user://selftest_old.json"
-	var names := ["", ".bak", ".old", ".old-2"]
+	var names := ["", ".bak", ".old", ".old-2", ".old.bak", ".old-2.bak"]
 	for suffix in names:
 		DirAccess.remove_absolute(saves.path + suffix)
 	for n in [1, 2]:
@@ -1181,6 +1182,194 @@ func _triangles(quality: int) -> int:
 	if DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 	return RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+
+## Two or more people standing together with nothing pressing.
+func _company(count := 2) -> WorldState:
+	var w := WorldState.new()
+	for i in count:
+		w.add_person(["a", "b", "c"][i], ["A", "B", "C"][i], 0, Vector2(i, 0), 0)
+		w.people[i].home = w.people[i].position
+	return w
+
+func _facts(w: WorldState) -> Array:
+	return w.events.filter(func(e): return e.type in ["greeted", "acknowledged"])
+
+## People noticing each other.
+func _check_meetings() -> void:
+	var w := _company()
+	w.step()
+	var a: Dictionary = w.people[0]
+	var b: Dictionary = w.people[1]
+	check(a.activity == "greeting" and b.activity == "greeting" and a.target == "b" and _facts(w).is_empty(),
+		"two with nothing pressing stop for each other")
+	check("crossed paths with B" in w.why_text(a), "the card says why")
+	var saved := JSON.stringify(w.to_dict())
+	for i in Tuning.GREET_MINUTES:
+		w.step()
+	var facts := _facts(w)
+	check(facts.size() == 1 and facts[0].person == "a" and facts[0].other == "b" and facts[0].id == 1 and not facts[0].has("before"),
+		"a greeting is one record for both, with an id and no needs in it")
+	check(w.recent_lines("a")[0].begins_with("Greeted B") and w.recent_lines("b")[0].begins_with("Greeted A"), "each of them remembers it from their side")
+	for i in 60:
+		w.step()
+	check(_facts(w).size() == 1, "and they do not do it again at once")
+
+	var again := _company()
+	check(again.apply_dict(JSON.parse_string(saved)), "a save made mid-greeting loads")
+	for i in Tuning.GREET_MINUTES:
+		again.step()
+	check(JSON.stringify(_facts(again)) == JSON.stringify(facts), "and it finishes the same way, once")
+	var whole := _company()
+	check(whole.apply_dict(JSON.parse_string(JSON.stringify(w.to_dict()))) and _facts(whole).size() == 1 and whole.next_event == 2,
+		"a finished greeting loads back and the numbering carries on")
+
+	var urgent := _company()
+	urgent.add_source("w", Vector2(8, 0))
+	urgent.step()
+	urgent.people[1].thirst = 70
+	for i in 10:
+		urgent.step()
+	check(_facts(urgent).is_empty() and urgent.people[0].activity != "greeting", "a need cuts it short for both, with no record")
+	var taken := _company()
+	taken.step()
+	taken.possess("b")
+	taken.step()
+	check(taken.people[0].activity != "greeting" and _facts(taken).is_empty(), "taking one of them over does the same")
+	taken.step()
+	check(taken.people[1].activity == "led by you", "nobody greets on behalf of the person you lead")
+	var busy := _company()
+	busy.people[0].thirst = 70
+	busy.add_source("w", Vector2(20, 0))
+	busy.step()
+	check(busy.met.is_empty(), "someone on an errand does not stop")
+
+	var tired := _company()
+	tired.people[1].tiredness = Tuning.BED_TIRED + 5
+	tired.step()
+	check(_facts(tired).size() == 1 and _facts(tired)[0].type == "acknowledged" and tired.people[1].activity != "greeting",
+		"someone tired gets a nod and does not stop")
+	check("did not stop" in tired.recent_lines("a")[0] and "nodded" in tired.recent_lines("b")[0], "and the two tell it differently")
+
+	var three := _company(3)
+	three.step()
+	var greeting := three.people.filter(func(p): return p.activity == "greeting")
+	check(greeting.size() == 2 and three.met.size() == 1, "three together: one pair, nobody twice")
+	for i in Tuning.GREET_MINUTES + 1:
+		three.step()
+	check(three.people[2].activity == "greeting", "the third gets a turn afterwards")
+
+	var apart := _company()
+	apart.find_path = func(_f: Vector2, _t: Vector2) -> PackedVector2Array: return PackedVector2Array()
+	apart.step()
+	check(apart.met.is_empty(), "no greeting across something they cannot cross")
+
+	# The last serving, wanted by both in the same minute. The hungrier one is later in the list.
+	for led in [false, true]:
+		var c := WorldState.new()
+		c.add_source("f", Vector2.ZERO, "food")
+		c.sources[0].stock = 1
+		c.add_person("a", "A", 0, Vector2.ZERO, 0, 65)
+		c.add_person("b", "B", 0, Vector2.ZERO, 0, 80)
+		for p in c.people:
+			p.need = "hunger"
+			p.target = "f"
+			p.activity = "eating"
+			p.timer = 1
+		if led:
+			c.possessed = "a"
+		c.step()
+		check(c.sources[0].stock == 0 and c.events.size() == 1 and c.events[0].person == "b",
+			"the last serving goes to the hungrier one, not the first in the list" + (" (against you)" if led else ""))
+		if led:
+			check(c.use_note == "Someone else finished the berries", "and you are told why")
+
+	# Saved by an older build: no numbers, no world id.
+	var old := _last_berry()
+	old.advance(40)
+	var data: Dictionary = JSON.parse_string(JSON.stringify(old.to_dict()))
+	for key in ["world_id", "seed", "next_event", "met"]:
+		data.erase(key)
+	for e in data.events:
+		e.erase("id")
+	var newer := _last_berry()
+	newer.world_id = "new"
+	check(newer.apply_dict(data) and newer.events.size() > 0 and newer.events[-1].id == newer.events.size()
+		and newer.next_event == newer.events.size() + 1 and newer.world_id == "new", "an older save loads and its history is numbered in order")
+	var twice: Dictionary = JSON.parse_string(JSON.stringify(newer.to_dict()))
+	twice.events.append(twice.events[-1].duplicate())
+	check(not _last_berry().apply_dict(twice), "a save that uses an event number twice is refused")
+
+	var saves := SaveGame.new()
+	saves.path = "user://selftest_upgrade.json"
+	var names := ["", ".bak", ".tmp", ".before-13", ".old", ".old.bak"]
+	for suffix in names:
+		DirAccess.remove_absolute(saves.path + suffix)
+	saves.write({"world": "old"})
+	saves.write({"world": "now", "next_event": 1})
+	saves.write({"world": "later", "next_event": 2})
+	check("old" in FileAccess.get_file_as_string(saves.path + ".before-13"), "a save from before this build is copied once, as it was")
+	check(saves.retire() and "later" in FileAccess.get_file_as_string(saves.path + ".old")
+		and "now" in FileAccess.get_file_as_string(saves.path + ".old.bak"), "New World keeps the old world and its backup")
+	check(saves.read().is_empty(), "and the new world cannot fall back to either")
+	for suffix in names:
+		DirAccess.remove_absolute(saves.path + suffix)
+
+	# On the island: how often it happens by itself, and what it looks like.
+	var life: Life = main.life
+	var island := life.state
+	var before := island.to_dict()
+	var days := 10
+	# Earlier checks leave people wherever they put them: start the count from home.
+	island.met.clear()
+	for p in island.people:
+		p.position = p.home
+		p.activity = "idle"
+		p.need = ""
+		p.target = ""
+		p.path = PackedVector2Array()
+	var from := island.next_event
+	for i in days * 1440:
+		island.step()
+	var natural := island.events.filter(func(e): return e.id >= from and e.type in ["greeted", "acknowledged"])
+	check(natural.size() > 0, "they cross paths on their own: %d times in %d days" % [natural.size(), days])
+	island.apply_dict(JSON.parse_string(JSON.stringify(before)))
+	main.set_mode(main.Mode.GOD)
+	var mara: Dictionary = island.people[0]
+	var ivo: Dictionary = island.people[1]
+	island.met.clear()
+	for p in island.people:
+		p.thirst = 0
+		p.hunger = 0
+		p.tiredness = 0
+		p.activity = "idle"
+		p.need = ""
+		p.path = PackedVector2Array()
+	ivo.position = mara.position + Vector2(1.6, 0)
+	life.running = false
+	island.step()
+	for v in life.views:
+		v.snap()
+	life.selected = life.views[0]
+	main.god.focus = life.views[0].position
+	main.god.distance = 14.0
+	life.running = true
+	await frames(40)
+	life.running = false
+	await shot("21_greeting")
+	check(mara.activity == "greeting", "they stand and greet on the island")
+	var facing := -life.views[0].body.global_basis.z
+	check(facing.dot((life.views[1].position - life.views[0].position).normalized()) > 0.9, "facing each other")
+	for i in Tuning.GREET_MINUTES:
+		island.step()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(main.ui.news.visible and "greeted each other" in main.ui.news.text, "and it is said on screen: " + main.ui.news.text)
+	check("Greeted Ivo" in main.ui.person_text.text, "the card keeps it")
+	await shot("22_greeted")
+	life.clear_selection()
+	main.god.distance = 55.0
+	life.running = true
+	main.set_mode(main.Mode.WALK)
 
 func _run() -> void:
 	await frames(30)
@@ -1282,6 +1471,7 @@ func _run() -> void:
 	await _check_save_blocked()
 	await _check_eating_by_hand()
 	_check_old_worlds_and_version()
+	await _check_meetings()
 	await _check_borrowed_animation()
 	await _check_low_setting()
 	main.settings.quality = 1

@@ -24,7 +24,7 @@ var _since_save := 0.0
 ## Name of a save that could not be used and was set aside. Empty normally.
 var refused := ""
 
-func setup(terrain: WorldTerrain, scenery: Scenery) -> void:
+func setup(terrain: WorldTerrain, scenery: Scenery, world_seed: int) -> void:
 	_terrain = terrain
 	_make_marker()
 	navigation.build(terrain, scenery.tree_positions)
@@ -38,6 +38,8 @@ func setup(terrain: WorldTerrain, scenery: Scenery) -> void:
 	state.add_person("person-2", "Ivo", -11415, _open_spot(terrain, Vector2(-9, 7)), 20, 57, 30)
 	state.add_source("berries-1", berries, "food")
 	_add_landmarks(terrain, scenery, camp)
+	state.seed_value = world_seed
+	state.world_id = "%x-%08x" % [int(Time.get_unix_time_from_system()), randi()]
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = scenery.library.mesh("spring")
 	mesh.position = Vector3(spring.x, terrain.height_at(spring.x, spring.y), spring.y)
@@ -135,6 +137,10 @@ func _process(delta: float) -> void:
 	_since_save += delta
 	_show_stock()
 	for v in views:
+		v.other = null
+		for o in views:
+			if o != v and o.person.id == v.person.target:
+				v.other = o
 		v.refresh(delta * maxf(1.0, pace), running and not held)
 
 func _make_marker() -> void:
@@ -197,14 +203,7 @@ func describe(v: PersonView) -> String:
 	if why != "":
 		lines.append(why)
 	lines.append(state.need_text(p))
-	var shown := 0
-	for i in range(state.events.size() - 1, -1, -1):
-		var e: Dictionary = state.events[i]
-		if e.person == p.id:
-			lines.append("%s: %s" % [String(e.type).capitalize(), WorldState.time_text(e.minute)])
-			shown += 1
-			if shown == 3:
-				break
+	lines.append_array(state.recent_lines(p.id))
 	lines.append("N  next person   Esc  close")
 	return "\n".join(lines)
 

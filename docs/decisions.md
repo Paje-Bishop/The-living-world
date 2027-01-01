@@ -123,3 +123,29 @@ All **provisional** until ChatGPT (Dot) reviews. Follows Dot's Build 11 contract
 | Jumping as someone | off, and no head bob while held still | allow it |
 
 Also: every New World now keeps its own old file (`world.json.old`, `.old-2`, ...).
+
+## Build 13: meeting (all provisional)
+
+Contract proposed by ChatGPT (Dot) in the Build 12 review. No relationships or memories yet.
+
+| Choice | Now | Alternatives |
+|---|---|---|
+| Who can meet | within 5 m, nothing pressing, not asleep, led, or heading for food or water | line of sight |
+| Willing to stop | yes unless tiredness is 40 or more | personal temperament, familiarity |
+| Both willing | they stop for 4 game minutes, turn to each other and raise an arm; one record when it ends | words, sitting together |
+| One willing | "nodded to", recorded at once; the other carries on | |
+| Cut short | by a need, bedtime, possession or moving apart; no record | |
+| Again | the same two not within 360 game minutes | |
+| Three or more | longest since last meeting first, then closest; one meeting each at a time | |
+| Greeting as the person you lead | not yet | E on a person |
+| On screen | a line under the top buttons for 7 seconds, not while you walk as someone | |
+| Last serving, same minute | the greater need first, then id (was: list order) | |
+| New World | the backup is kept beside the old world | |
+
+Save: events now have increasing numbers and the file has a world ID, seed and `met` times. Older saves
+load and are numbered in order; the first save over one copies it to `world.json.before-13`. **Build 12
+and earlier cannot read a save that holds a meeting**: they set it aside and start fresh, so going back
+needs that copy.
+
+Counted on the island from a fresh world, 10 game days, two people: 12 greetings, all by the berry bush,
+no one-sided nods.

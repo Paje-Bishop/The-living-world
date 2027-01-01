@@ -18,6 +18,13 @@ var sources: Array[Dictionary] = []
 var events: Array[Dictionary] = []
 ## Places worth a walk when there is nothing else to do. Part of the island, so not saved.
 var landmarks: Array[Dictionary] = []
+## Which world this is and what it grew from. A save from before these keeps the ones given
+## at setup. Every event gets the next number, which is never used again.
+var world_id := ""
+var seed_value := 0
+var next_event := 1
+## "a|b" (ids in order) to the minute those two last noticed each other.
+var met := {}
 ## Given (from, to), returns points to walk through. Empty means no way there.
 var find_path := func(from: Vector2, to: Vector2) -> PackedVector2Array: return PackedVector2Array([from, to])
 
@@ -76,7 +83,7 @@ func step() -> void:
 		if s.has("stock") and s.regrow_at > 0 and minute >= s.regrow_at:
 			s.stock += 1
 			s.regrow_at = minute + Tuning.BERRY_REGROW if s.stock < s.capacity else 0
-	for p in people:
+	for p in _by_urgency():
 		var asleep: bool = p.activity == "sleeping"
 		for key in NEEDS:
 			if minute % (int(NEEDS[key].every) * (Tuning.SLEEP_NEED_SLOWDOWN if asleep else 1)) == 0:
@@ -87,6 +94,142 @@ func step() -> void:
 		elif minute % Tuning.TIRE_EVERY == 0:
 			p.tiredness = mini(100, p.tiredness + 1)
 		_live(p)
+	_greetings()
+	_notice_each_other()
+
+## Who acts first within a minute, which decides ties such as the last serving: whoever
+## needs what they are after more, then by id. The order of the list never matters.
+func _by_urgency() -> Array:
+	var order := people.duplicate()
+	order.sort_custom(func(a, b):
+		var x: int = a[a.need] if NEEDS.has(a.need) else 0
+		var y: int = b[b.need] if NEEDS.has(b.need) else 0
+		return x > y if x != y else a.id < b.id)
+	return order
+
+## Free to notice someone: not led, asleep, or busy with or pulled toward anything pressing.
+func _can_meet(p: Dictionary) -> bool:
+	if p.id == possessed or p.need != "" or p.activity in ["sleeping", "greeting"] or _wants_sleep(p):
+		return false
+	return NEEDS.keys().all(func(k): return p[k] < NEEDS[k].at)
+
+## Someone tired does not stop for company.
+func _willing(p: Dictionary) -> bool:
+	return p.tiredness < Tuning.BED_TIRED
+
+## Runs after everyone has moved, so neither of a pair gets there first. The pair longest
+## apart goes first, then the closest.
+func _notice_each_other() -> void:
+	var pairs := []
+	for i in people.size():
+		for j in range(i + 1, people.size()):
+			var a := people[i]
+			var b := people[j]
+			if b.id < a.id:
+				a = people[j]
+				b = people[i]
+			var key := "%s|%s" % [a.id, b.id]
+			var gap: float = a.position.distance_to(b.position)
+			if gap > Tuning.NOTICE or not _can_meet(a) or not _can_meet(b):
+				continue
+			if met.has(key) and absi(minute - int(met[key])) < Tuning.MEET_AGAIN:
+				continue
+			if _clear_between(a.position, b.position, Tuning.NOTICE * 1.5):
+				pairs.append({"a": a, "b": b, "key": key, "last": int(met.get(key, -1)), "gap": gap})
+	pairs.sort_custom(func(x, y):
+		if x.last != y.last:
+			return x.last < y.last
+		return x.gap < y.gap if x.gap != y.gap else x.key < y.key)
+	var taken := {}
+	for pair in pairs:
+		var a: Dictionary = pair.a
+		var b: Dictionary = pair.b
+		if taken.has(a.id) or taken.has(b.id):
+			continue
+		taken[a.id] = true
+		taken[b.id] = true
+		met[pair.key] = minute
+		if _willing(a) and _willing(b):
+			_start_greeting(a, b)
+			_start_greeting(b, a)
+		elif _willing(a):
+			_record_meeting("acknowledged", a, b)
+		elif _willing(b):
+			_record_meeting("acknowledged", b, a)
+
+func _start_greeting(p: Dictionary, other: Dictionary) -> void:
+	_set_idle(p)
+	p.activity = "greeting"
+	p.target = other.id
+	p.timer = Tuning.GREET_MINUTES
+
+## A greeting is one shared moment: it finishes for both, with one record, or for neither.
+func _greetings() -> void:
+	var seen := {}
+	for p in _by_urgency():
+		if p.activity != "greeting" or seen.has(p.id):
+			continue
+		var other := _person(p.target)
+		if other.is_empty() or other.activity != "greeting" or other.target != p.id or p.position.distance_to(other.position) > Tuning.NOTICE:
+			_set_idle(p)
+			continue
+		seen[other.id] = true
+		p.timer -= 1
+		other.timer = p.timer
+		if p.timer <= 0:
+			var first: Dictionary = p if p.id < other.id else other
+			_record_meeting("greeted", first, other if first == p else p)
+			_set_idle(p)
+			_set_idle(other)
+
+func _person(id: String) -> Dictionary:
+	for p in people:
+		if p.id == id:
+			return p
+	return {}
+
+## Where something happened, in words. Empty in open ground.
+func _where(at: Vector2) -> String:
+	for s in sources:
+		if at.distance_to(s.position) <= Tuning.NOTICE:
+			return "at the spring" if s.place == "water" else "by the berry bush"
+	for l in landmarks:
+		if at.distance_to(l.position) <= Tuning.NOTICE:
+			return "at the water's edge" if l.id == "shore" else "by the trees"
+	return ""
+
+func _record_meeting(type: String, p: Dictionary, other: Dictionary) -> void:
+	_add_event({"minute": minute, "person": p.id, "other": other.id, "type": type, "source": "",
+		"where": _where(p.position), "x": snappedf(p.position.x, 0.01), "z": snappedf(p.position.y, 0.01)})
+
+## An event in plain words, as seen from one of the people in it ("" for an onlooker).
+func event_text(e: Dictionary, viewer := "") -> String:
+	var where: String = e.get("where", "")
+	if where != "":
+		where = " " + where
+	match e.type:
+		"greeted":
+			if viewer == "":
+				return "%s and %s greeted each other%s" % [_name_of(e.person), _name_of(e.get("other", "")), where]
+			return "Greeted %s%s" % [_name_of(e.other if viewer == e.person else e.person), where]
+		"acknowledged":
+			if viewer == e.person:
+				return "Nodded to %s%s, who did not stop" % [_name_of(e.get("other", "")), where]
+			if viewer != "":
+				return "%s nodded%s, and they did not stop" % [_name_of(e.person), where]
+			return "%s nodded to %s%s" % [_name_of(e.person), _name_of(e.get("other", "")), where]
+	return String(e.type).capitalize()
+
+## The last few things that happened to one person, newest first.
+func recent_lines(id: String, count := 3) -> Array[String]:
+	var lines: Array[String] = []
+	for i in range(events.size() - 1, -1, -1):
+		var e: Dictionary = events[i]
+		if e.person == id or e.get("other", "") == id:
+			lines.append("%s: %s" % [event_text(e, id), time_text(e.minute)])
+			if lines.size() == count:
+				break
+	return lines
 
 ## Why this person cannot be taken over right now; empty if they can.
 func cannot_possess(p: Dictionary) -> String:
@@ -154,13 +297,17 @@ func _offer(p: Dictionary, s: Dictionary) -> Dictionary:
 
 ## No reaching across water, a cliff or a tree trunk.
 func _open_between(from: Vector2, to: Vector2) -> bool:
+	return _clear_between(from, to, REACH * 2.0)
+
+## There is a way between two spots that is no longer than this.
+func _clear_between(from: Vector2, to: Vector2, longest: float) -> bool:
 	var path: PackedVector2Array = find_path.call(from, to)
 	var length := 0.0
 	var at := from
 	for point in path:
 		length += at.distance_to(point)
 		at = point
-	return not path.is_empty() and length <= REACH * 2.0
+	return not path.is_empty() and length <= longest
 
 ## The person being led starts on what is offered. It takes as long as it does for anyone.
 func begin_use() -> bool:
@@ -253,6 +400,8 @@ func _live(p: Dictionary) -> void:
 			_walk(p)
 		elif _wants_sleep(p):
 			_go_to_bed(p)
+		elif p.activity == "greeting" and unmet == "":
+			pass  # _greetings sees it through for both at once
 		elif p.activity == "going home":
 			_walk(p)
 		elif unmet != "":
@@ -366,6 +515,11 @@ func _record(p: Dictionary, type: String, source: String, before: int, after: in
 	var event := {"minute": minute, "person": p.id, "type": type, "source": source, "before": before, "after": after,
 		"cause": cause, "x": snappedf(p.position.x, 0.01), "z": snappedf(p.position.y, 0.01)}
 	event.merge(more)
+	_add_event(event)
+
+func _add_event(event: Dictionary) -> void:
+	event.id = next_event
+	next_event += 1
 	events.append(event)
 	if events.size() > MAX_EVENTS:
 		events.remove_at(0)
@@ -496,6 +650,8 @@ func why_text(p: Dictionary) -> String:
 			# There is some, yet they are not on their way to it: no route.
 			if p.activity == NEEDS[key].searching or p.activity == "going home":
 				return "Wants %s, but cannot reach any" % place
+	if p.activity == "greeting":
+		return "Because they crossed paths with %s" % _name_of(p.target)
 	if is_idling(p):
 		return "Nothing needs doing right now"
 	return ""
@@ -562,7 +718,8 @@ func to_dict() -> Dictionary:
 		if s.has("stock"):
 			saved_sources.append({"id": s.id, "stock": s.stock, "regrow_at": s.regrow_at})
 	return {"version": SAVE_VERSION, "minute": minute, "people": saved_people, "sources": saved_sources,
-		"events": events.duplicate(true)}
+		"events": events.duplicate(true), "world_id": world_id, "seed": seed_value, "next_event": next_event,
+		"met": met.duplicate()}
 
 ## Applies a save on top of a freshly set up world. Returns false, changing nothing, if it is not usable.
 ## What someone was doing carries on, along the same route if the save has one. Saves from
@@ -582,11 +739,22 @@ func apply_dict(data: Variant) -> bool:
 			p.position = Vector2(entry.x, entry.z)
 			p.home = Vector2(entry.get("home_x", p.home.x), entry.get("home_z", p.home.y))
 			_resume(p, entry)
+	world_id = data.get("world_id", world_id)
+	seed_value = int(data.get("seed", seed_value))
+	met.clear()
+	for key in data.get("met", {}):
+		met[key] = int(data.met[key])
 	events.clear()
+	next_event = 1
 	for e in data.get("events", []):
 		for key in ["minute", "before", "after"]:
-			e[key] = int(e[key])
+			if e.has(key):
+				e[key] = int(e[key])
+		# Events from before they had numbers are numbered in the order they happened.
+		e.id = int(e.get("id", next_event))
+		next_event = e.id + 1
 		events.append(e)
+	next_event = maxi(next_event, int(data.get("next_event", 1)))
 	return true
 
 static func _is_number(v: Variant) -> bool:
@@ -630,11 +798,23 @@ func _is_usable(data: Variant) -> bool:
 			return false
 	if not data.get("events", []) is Array:
 		return false
+	var last_id := 0
 	for e in data.get("events", []):
-		if not e is Dictionary or not e.has_all(["minute", "before", "after", "person", "type", "source"]):
+		if not e is Dictionary or not e.has_all(["minute", "person", "type", "source"]):
 			return false
-		if not _all_numbers(e, ["minute", "before", "after"]) or not _all_text(e, ["person", "type", "source"]):
+		# What else an event must hold depends on what it records.
+		if not e.has_all(["other"] if str(e.type) in ["greeted", "acknowledged"] else ["before", "after"]):
 			return false
+		if not _all_numbers(e, ["minute", "before", "after", "id"]) or not _all_text(e, ["person", "other", "type", "source", "where"]):
+			return false
+		var id := int(e.get("id", last_id + 1))
+		if id <= last_id:
+			return false
+		last_id = id
+	if not _all_numbers(data, ["seed", "next_event"]) or not _all_text(data, ["world_id"]):
+		return false
+	if not data.get("met", {}) is Dictionary or not data.get("met", {}).values().all(_is_number):
+		return false
 	return true
 
 ## Saves from before berries ran out have no stock: those bushes start full.

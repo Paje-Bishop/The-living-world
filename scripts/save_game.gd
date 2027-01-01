@@ -18,6 +18,13 @@ func write(data: Dictionary) -> bool:
 	file.store_string(JSON.stringify(data))
 	file.close()
 	if FileAccess.file_exists(path):
+		# A world saved before events had numbers is copied once, as it was, since an older
+		# build cannot read what this one writes.
+		var before := path + ".before-13"
+		var old := parse(path)
+		if not old.is_empty() and not old.has("next_event") and data.has("next_event") and not FileAccess.file_exists(before):
+			if DirAccess.copy_absolute(path, before) != OK:
+				return false
 		DirAccess.copy_absolute(path, path + ".bak")
 	return DirAccess.rename_absolute(path + ".tmp", path) == OK
 
@@ -63,5 +70,7 @@ func retire() -> bool:
 		n += 1
 	if FileAccess.file_exists(newest) and move.call(newest, kept) != OK:
 		return false
-	DirAccess.remove_absolute(path + ".bak")
+	# The backup goes with it, so the new world never falls back to the old one.
+	if FileAccess.file_exists(path + ".bak") and move.call(path + ".bak", kept + ".bak") != OK:
+		return false
 	return true

@@ -7,6 +7,8 @@ extends Node3D
 var person: Dictionary
 var terrain: WorldTerrain
 var label: Label3D
+## Whoever they are greeting just now, or null.
+var other: PersonView
 var body := Node3D.new()
 var animation: AnimationPlayer
 var _limbs: Array[Node3D] = []
@@ -99,6 +101,11 @@ func refresh(delta: float, running: bool) -> void:
 		var tick := minf(delta, 0.1)
 		_look += tick * 1.3
 		body.rotation.y += cos(_look) * tick * 1.3
+	# People greeting turn to each other.
+	if running and other != null and person.activity == "greeting":
+		var to := other.position - position
+		if Vector2(to.x, to.z).length() > 0.1:
+			body.rotation.y = lerp_angle(body.rotation.y, atan2(-to.x, -to.z), minf(1.0, delta * 6.0))
 	label.text = person.name + (" (asleep)" if asleep else "")
 	label.position.y = 0.9 if asleep else 2.15
 	if walking and Vector2(move.x, move.z).length() > 0.02:
@@ -135,6 +142,8 @@ func refresh(delta: float, running: bool) -> void:
 			_limbs[i].rotation.x = PI / 2.0 if i < 2 else -0.6
 			splay = (0.75 if i == 0 else -0.75) if i < 2 else 0.0
 		_limbs[i].rotation.y = splay
+		# One arm raised in greeting.
+		_limbs[i].rotation.z = 2.5 if person.activity == "greeting" and i == 3 else 0.0
 	var lean := -PI / 2.0 if asleep else (-0.5 if busy else 0.0)
 	body.rotation.x = lerpf(body.rotation.x, lean, minf(1.0, delta * 5.0))
 	body.position.y = lerpf(body.position.y, 0.2 if asleep else (-0.72 if sitting else 0.0), minf(1.0, delta * 5.0))

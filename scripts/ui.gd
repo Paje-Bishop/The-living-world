@@ -26,6 +26,8 @@ var crosshair: Label
 var prompt: Label
 var note := ""
 var clock: Label
+## Something that just happened in the world.
+var news: Label
 var person_card: PanelContainer
 var person_text: Label
 var first_button := {}
@@ -64,6 +66,10 @@ func setup(s: Settings) -> void:
 	hint = _corner(root, Control.PRESET_BOTTOM_LEFT)
 	fps = _corner(root, Control.PRESET_TOP_RIGHT)
 	clock = _corner(root, Control.PRESET_TOP_LEFT)
+	news = _corner(root, Control.PRESET_CENTER_TOP)
+	news.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	news.offset_top = 66
+	news.visible = false
 	person_card = PanelContainer.new()
 	var back := StyleBoxFlat.new()
 	back.bg_color = Color(0.04, 0.08, 0.09, 0.7)

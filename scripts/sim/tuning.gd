@@ -55,6 +55,13 @@ const IDLE_MAX := 45
 ## About one spell in this many is a walk to a landmark, by day only.
 const STROLL_ONE_IN := 5
 
+# ---- Meeting -------------------------------------------------------------
+## Two people with nothing urgent who come this close may acknowledge each other. Metres.
+const NOTICE := 5.0
+const GREET_MINUTES := 4
+## The same two do not do it again for this many game minutes.
+const MEET_AGAIN := 360
+
 # ---- Camera and saving ----------------------------------------------------
 ## While following someone the camera looks down at least this steeply (radians).
 const FOLLOW_PITCH := 0.75

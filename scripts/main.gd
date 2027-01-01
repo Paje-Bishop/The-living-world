@@ -24,6 +24,9 @@ var possessed: PersonView
 var _own_body := {}
 ## Seconds the last "you drank" or similar stays on screen.
 var _note_left := 0.0
+## The newest meeting already looked at, and how much longer it stays on screen.
+var _seen_event := 0
+var _news_left := 0.0
 
 func _ready() -> void:
 	# Menus keep working while the world is paused.
@@ -53,10 +56,11 @@ func _ready() -> void:
 	_make_avatar()
 	life = Life.new()
 	add_child(life)
-	life.setup(terrain, scenery)
+	life.setup(terrain, scenery, WORLD_SEED)
 	if testing:
 		life.saves.path = "user://selftest_world.json"
 	load_world()
+	_seen_event = life.state.next_event - 1
 	for part in [terrain, scenery, player, god, life]:
 		part.process_mode = Node.PROCESS_MODE_PAUSABLE
 	ui = GameUI.new()
@@ -318,6 +322,21 @@ func _show_prompt(delta: float) -> void:
 				text = ui.note + ("\n" + text if text != "" else "")
 	ui.prompt.text = text
 
+## People noticing each other is said out loud for a few seconds, so it is not missed.
+## While you walk as someone you get no report of what happens elsewhere.
+func _show_news(delta: float) -> void:
+	_news_left = maxf(0.0, _news_left - delta)
+	var events := life.state.events
+	for i in range(events.size() - 1, -1, -1):
+		if events[i].id <= _seen_event:
+			break
+		if events[i].type in ["greeted", "acknowledged"]:
+			ui.news.text = life.state.event_text(events[i])
+			_news_left = 7.0
+			break
+	_seen_event = life.state.next_event - 1
+	ui.news.visible = _news_left > 0.0 and possessed == null and (mode == Mode.WALK or mode == Mode.GOD)
+
 func _process(delta: float) -> void:
 	if mode == Mode.TITLE:
 		god.yaw += delta * 0.04
@@ -330,6 +349,7 @@ func _process(delta: float) -> void:
 	_light_for_time()
 	_show_status()
 	_show_prompt(delta)
+	_show_news(delta)
 	if (mode == Mode.WALK or mode == Mode.GOD) and life.wants_save():
 		save_world()
 
