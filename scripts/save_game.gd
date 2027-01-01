@@ -3,8 +3,15 @@ extends RefCounted
 ## One world, saved on this computer. Writes are all-or-nothing and the last good copy is kept.
 
 var path := "user://world.json"
+## Name of a damaged file that could not be moved out of the way. While set, nothing is
+## written, so neither it nor the backup can be lost.
+var blocked := ""
+## How a file is moved aside. Tests replace it to make the move fail.
+var move := func(from: String, to: String) -> int: return DirAccess.rename_absolute(from, to)
 
 func write(data: Dictionary) -> bool:
+	if blocked != "":
+		return false
 	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if file == null:
 		return false
@@ -20,7 +27,10 @@ func set_aside(file_path: String) -> String:
 	while FileAccess.file_exists("%s.refused-%d" % [path, n]):
 		n += 1
 	var kept := "%s.refused-%d" % [path, n]
-	return kept if DirAccess.rename_absolute(file_path, kept) == OK else ""
+	if move.call(file_path, kept) == OK:
+		return kept
+	blocked = file_path.get_file()
+	return ""
 
 ## The newest readable save, or an empty dictionary.
 func read() -> Dictionary:
@@ -39,8 +49,13 @@ func parse(file_path: String) -> Dictionary:
 		return json.data
 	return {}
 
-## Starting over keeps the old world in a file, in case that was a mistake.
-func retire() -> void:
-	if FileAccess.file_exists(path):
-		DirAccess.rename_absolute(path, path + ".old")
+## Starting over keeps the old world in a file, in case that was a mistake. Nothing is
+## removed unless it has been kept. Returns false if the world could not be put away.
+func retire() -> bool:
+	if blocked != "":
+		return false
+	var newest := path if FileAccess.file_exists(path) else path + ".bak"
+	if FileAccess.file_exists(newest) and move.call(newest, path + ".old") != OK:
+		return false
 	DirAccess.remove_absolute(path + ".bak")
+	return true

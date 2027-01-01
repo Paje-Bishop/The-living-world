@@ -13,6 +13,7 @@ signal time_step
 signal time_speed(by: int)
 signal follow
 signal close_person
+signal possess
 
 var settings: Settings
 var title_panel: Control
@@ -31,6 +32,7 @@ var step_button: Button
 var slower_button: Button
 var faster_button: Button
 var follow_button: Button
+var possess_button: Button
 var close_button: Button
 var _return_to: Control
 var _confirm_new := false
@@ -73,6 +75,7 @@ func setup(s: Settings) -> void:
 	person_text = Label.new()
 	card.add_child(person_text)
 	follow_button = _mouse_button(card, "Follow (F)", func(): follow.emit())
+	possess_button = _mouse_button(card, "Possess (P)", func(): possess.emit())
 	close_button = _mouse_button(card, "Close", func(): close_person.emit())
 	time_bar = HBoxContainer.new()
 	time_bar.add_theme_constant_override("separation", 8)

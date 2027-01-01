@@ -86,3 +86,22 @@ Contract proposed by ChatGPT (Dot) in the Build 9 review.
 
 Scarcity measured on the island (7 game days, two people): with a serving every 480 or 600 minutes the
 bush is never bare; at 720 it is bare 3350 minutes and Mara waits 547. Left at 480.
+
+## Build 11: possession, first slice (all provisional)
+
+Contract proposed by ChatGPT (Dot) in the Build 10 review.
+
+| Choice | As built | Alternatives / doubt |
+|---|---|---|
+| Taking over | "Possess" on the person's card, or P with the card open | double-click |
+| Letting go | P or Tab; Tab goes to God View, following them | |
+| Busy people | refused while eating, drinking or asleep; an errand on the way is dropped | cancel and wake them |
+| What you can do | walk and look only | eat, drink and use things, next |
+| Needs | keep growing, nothing is relieved, no forced sleep | collapse or take control back at an extreme |
+| Walking speed | the same as your own body, much faster than people walk by themselves | their own pace |
+| Where you can go | ground people can route over, so no trees, deep water or cliffs | |
+| Time stopped (T) | you can look but not walk | free walking while stopped |
+| Saving | the person is saved where they stand, doing nothing; control is not saved | resume as them |
+| Your own body | stays where you left it | |
+
+Save safety: a damaged file that cannot be moved aside now blocks all saving, and New World, for that session.

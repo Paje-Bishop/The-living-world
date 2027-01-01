@@ -16,6 +16,11 @@ var yaw := 0.0
 var pitch := 0.0
 var sensitivity := 1.0
 var _bob := 0.0
+## Held still, though you can still look around.
+var frozen := false
+## Optional (from, to) check on the ground plane. A step it refuses is not taken.
+var may_stand := Callable()
+signal walked
 
 func setup(t: WorldTerrain) -> void:
 	terrain = t
@@ -42,6 +47,13 @@ func respawn() -> void:
 	pitch = -0.05
 	_apply_look()
 
+func place(at: Vector3, facing: float, tilt: float) -> void:
+	position = at
+	velocity = Vector3.ZERO
+	yaw = facing
+	pitch = tilt
+	_apply_look()
+
 func look(delta_px: Vector2) -> void:
 	yaw -= delta_px.x * 0.0025 * sensitivity
 	pitch = clampf(pitch - delta_px.y * 0.0025 * sensitivity, -1.45, 1.45)
@@ -62,13 +74,13 @@ func _physics_process(delta: float) -> void:
 		speed *= 0.6
 	velocity.x = move_toward(velocity.x, dir.x * speed, 40.0 * delta)
 	velocity.z = move_toward(velocity.z, dir.z * speed, 40.0 * delta)
-	if not active:
+	if not active or frozen:
 		# A body you have left stands still; it does not coast.
 		velocity.x = 0.0
 		velocity.z = 0.0
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
-	elif active and Input.is_action_just_pressed("jump"):
+	elif active and not frozen and Input.is_action_just_pressed("jump"):
 		velocity.y = JUMP
 	var before := position
 	move_and_slide()
@@ -77,8 +89,23 @@ func _physics_process(delta: float) -> void:
 	if (deeper and terrain.height_at(position.x, position.z) < DEEPEST_WADE) or Vector2(position.x, position.z).length() > EDGE:
 		position.x = before.x
 		position.z = before.z
+	if may_stand.is_valid():
+		_keep_to_ground(before)
 	if position.y < -8.0:
 		respawn()
 	if is_on_floor() and input != Vector2.ZERO:
 		_bob += delta * speed * 2.0
 	camera.position.y = 1.6 + sin(_bob) * 0.035
+	walked.emit()
+
+## Refused ground stops you, but you can still slide along its edge.
+func _keep_to_ground(before: Vector3) -> void:
+	var from := Vector2(before.x, before.z)
+	var to := Vector2(position.x, position.z)
+	for step in [to, Vector2(to.x, from.y), Vector2(from.x, to.y)]:
+		if may_stand.call(from, step):
+			position.x = step.x
+			position.z = step.y
+			return
+	position.x = from.x
+	position.z = from.y

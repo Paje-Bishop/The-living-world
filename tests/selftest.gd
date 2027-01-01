@@ -783,6 +783,185 @@ func _check_save_safety() -> void:
 	life.saves.path = real_path
 	await get_tree().process_frame
 
+## A damaged file that cannot be moved aside must never be written over.
+func _check_save_blocked() -> void:
+	var life: Life = main.life
+	var path := life.saves.path
+	main.save_world()
+	main.save_world()
+	var minute: int = life.state.minute
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string('{"version": 99, "people": []}')
+	file.close()
+	var backup := FileAccess.get_file_as_string(path + ".bak")
+	var real_move := life.saves.move
+	life.saves.move = func(_from: String, _to: String) -> int: return ERR_CANT_CREATE
+	var loaded := life.load_saved()
+	check(loaded.get("minute", -1) == minute and life.saves.blocked != "", "a file that cannot be moved aside still leaves the backup usable")
+	life.state.minute += 7
+	main.save_world()
+	main.save_world()
+	check(FileAccess.get_file_as_string(path).contains("99") and FileAccess.get_file_as_string(path + ".bak") == backup,
+		"neither the damaged file nor the backup is overwritten")
+	check(not life.saves.retire() and FileAccess.get_file_as_string(path + ".bak") == backup, "New World cannot remove them either")
+	await tap(KEY_TAB)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check("NOT SAVING" in main.ui.clock.text, "the screen says nothing is being saved")
+	await tap(KEY_TAB)
+	main.set_mode(main.Mode.TITLE)
+	check("nothing will be saved" in main.ui.hint.text, "and so does the title screen")
+	await shot("19_not_saving")
+	main.set_mode(main.Mode.WALK)
+	life.saves.blocked = ""
+	life.saves.move = real_move
+	main.save_world()
+
+## Walking as someone, and handing them back.
+func _check_possession() -> void:
+	var w := _leisure(2)
+	w.add_source("f", Vector2(5, 0), "food")
+	var p: Dictionary = w.people[0]
+	p.hunger = 70
+	w.step()
+	check(w.possess("a") and p.path.is_empty() and not w.possess("b"), "one person at a time; their errand is dropped")
+	var stock: int = w.sources[0].stock
+	var hunger: int = p.hunger
+	var at: Vector2 = p.position
+	var other: Vector2 = w.people[1].position
+	var other_did := {}
+	for i in 600:
+		w.step()
+		other_did[w.people[1].activity] = true
+	check(p.position == at and p.hunger > hunger and w.sources[0].stock == stock and other_did.size() > 1,
+		"their needs grow, nothing is used for them, and the other person carries on %s" % str(other_did.keys()))
+	var back := _leisure(2)
+	back.add_source("f", Vector2(5, 0), "food")
+	back.apply_dict(JSON.parse_string(JSON.stringify(w.to_dict())))
+	check(back.possessed == "" and back.people[0].activity == "idle" and back.people[0].hunger == p.hunger,
+		"a save keeps their needs but not who was leading them")
+	w.release()
+	w.step()
+	check(w.possessed == "" and p.activity == "walking to food", "let go, they see to their hunger at once")
+	for busy in ["sleeping", "eating", "drinking"]:
+		p.activity = busy
+		check(not w.possess("a") and w.cannot_possess(p) == busy, "nobody is taken over while %s" % busy)
+
+	# On the real island.
+	var life: Life = main.life
+	var real := life.state
+	var mara: Dictionary = real.people[0]
+	var ivo: Dictionary = real.people[1]
+	life.running = true
+	life.speed_index = 0
+	real.minute = (real.day() + 1) * 1440 + 10 * 60
+	for q in real.people:
+		q.thirst = 0
+		q.hunger = 0
+		q.tiredness = 0
+		q.activity = "idle"
+		q.need = ""
+		q.target = ""
+		q.path = PackedVector2Array()
+	mara.position = mara.home
+	life.views[0].snap()
+	var own: Vector3 = main.player.position
+	await tap(KEY_TAB)
+	life.selected = life.views[0]
+	# Time stopped, or a rested sleeper wakes in the daylight mid-check.
+	life.running = false
+	mara.activity = "sleeping"
+	await tap(KEY_P)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(main.mode == main.Mode.GOD and main.ui.possess_button.disabled and "sleeping" in main.ui.possess_button.text,
+		"a sleeper's card says why they cannot be taken over")
+	mara.activity = "idle"
+	life.running = true
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await shot("20_card")
+	await click(main.ui.possess_button)
+	await frames(20)
+	check(main.mode == main.Mode.WALK and real.possessed == "person-1" and not life.views[0].visible
+		and main.player.camera.current and Vector2(main.player.position.x, main.player.position.z).distance_to(mara.home) < 0.5,
+		"Possess puts you behind their eyes, where they stood")
+	var ivo_minute: int = real.minute
+	var start: Vector2 = mara.position
+	await hold(KEY_W, 60)
+	check(mara.position.distance_to(start) > 2.0 and Vector2(main.player.position.x, main.player.position.z).distance_to(mara.position) < 0.01,
+		"they go where you walk (%.1f m)" % mara.position.distance_to(start))
+	await frames(90)
+	check(real.minute > ivo_minute and mara.activity == "led by you" and ivo.activity != "", "time runs on while you lead them")
+	await get_tree().process_frame
+	check("You are Mara" in main.ui.clock.text, "the screen says who you are")
+	await shot("21_possessed")
+	await tap(KEY_T)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var held: Vector2 = mara.position
+	await hold(KEY_W, 30)
+	check(mara.position.distance_to(held) < 0.01, "stopped time holds them still")
+	await tap(KEY_T)
+
+	# Every direction at a run: never onto ground nobody can route over.
+	var trod_wrong := false
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	Engine.time_scale = 3.0
+	for leg in 12:
+		main.player.yaw = rng.randf() * TAU
+		key(KEY_W, true)
+		key(KEY_SHIFT, true)
+		for i in 60:
+			await frames(1)
+			var cell := Vector2i(mara.position.round())
+			trod_wrong = trod_wrong or not life.navigation.grid.is_in_boundsv(cell) or life.navigation.grid.is_point_solid(cell)
+		key(KEY_W, false)
+		key(KEY_SHIFT, false)
+	Engine.time_scale = 1.0
+	await frames(30)
+	check(not trod_wrong and not life.navigation.path(mara.position, mara.home).is_empty(), "walking as them stays on ground they can get home from")
+
+	var left: Vector2 = mara.position
+	await tap(KEY_ESCAPE)
+	var saved := life.saves.read()
+	var kept_body := Vector3(saved.player.x, saved.player.y, saved.player.z)
+	check(real.possessed == "person-1" and saved.people[0].activity == "idle" and Vector2(saved.people[0].x, saved.people[0].z).distance_to(left) < 0.01
+		and kept_body.distance_to(own) < 0.1, "pausing saves them where they are and your own body where you left it")
+	await tap(KEY_ESCAPE)
+	check(main.mode == main.Mode.WALK and real.possessed == "person-1", "resuming carries on as them")
+	await tap(KEY_T)
+	await tap(KEY_P)
+	await frames(10)
+	check(main.mode == main.Mode.GOD and real.possessed == "" and life.views[0].visible and life.selected == life.views[0] and life.following
+		and mara.position.distance_to(left) < 0.01 and main.player.position.distance_to(own) < 0.1,
+		"P lets go: they stay where they are and your body is where you left it")
+	await tap(KEY_T)
+	await frames(90)
+	check(mara.activity != "led by you" and mara.position.distance_to(left) > 0.1, "then they carry on by themselves (%s)" % mara.activity)
+
+	# Every other way out hands them back too.
+	mara.activity = "idle"
+	await tap(KEY_P)
+	await tap(KEY_TAB)
+	check(main.mode == main.Mode.GOD and real.possessed == "" and life.selected == life.views[0], "Tab lets go")
+	mara.activity = "idle"
+	life.selected = life.views[0]
+	await tap(KEY_P)
+	await tap(KEY_ESCAPE)
+	main.set_mode(main.Mode.TITLE)
+	check(real.possessed == "" and life.views[0].visible, "going to the title lets go")
+	main.set_mode(main.Mode.GOD)
+	life.selected = life.views[0]
+	mara.activity = "idle"
+	await tap(KEY_P)
+	main.save_world()
+	main.load_world()
+	check(real.possessed == "" and life.views[0].visible and main.possessed == null, "loading a save lets go")
+	life.clear_selection()
+	main.set_mode(main.Mode.WALK)
+
 ## A borrowed model with walk and idle but nothing for sleeping.
 func _check_borrowed_animation() -> void:
 	var model := Node3D.new()
@@ -944,6 +1123,8 @@ func _run() -> void:
 	await _check_berries()
 	await _check_idle()
 	await _check_save_safety()
+	await _check_possession()
+	await _check_save_blocked()
 	await _check_borrowed_animation()
 	await _check_low_setting()
 	main.settings.quality = 1

@@ -19,6 +19,9 @@ var life: Life
 var sky_material: ShaderMaterial
 var water_material: ShaderMaterial
 var _press_at := Vector2.ZERO
+## The person you are walking as, or null. Never saved: a reload hands them back.
+var possessed: PersonView
+var _own_body := {}
 
 func _ready() -> void:
 	# Menus keep working while the world is paused.
@@ -68,6 +71,8 @@ func _ready() -> void:
 	ui.time_speed.connect(change_speed)
 	ui.follow.connect(toggle_follow)
 	ui.close_person.connect(func(): life.clear_selection())
+	ui.possess.connect(possess)
+	player.walked.connect(_carry_person)
 	apply_settings(false)
 	set_mode(Mode.TITLE)
 	if testing:
@@ -79,7 +84,7 @@ func _make_inputs() -> void:
 		"look_left": [KEY_LEFT], "look_right": [KEY_RIGHT], "look_up": [KEY_UP], "look_down": [KEY_DOWN],
 		"run": [KEY_SHIFT], "jump": [KEY_SPACE], "switch_view": [KEY_TAB, KEY_G], "pause": [KEY_ESCAPE],
 		"zoom_in": [KEY_E, KEY_EQUAL], "zoom_out": [KEY_Q, KEY_MINUS],
-		"time_stop": [KEY_T], "time_step": [KEY_Y], "time_slower": [KEY_BRACKETLEFT], "time_faster": [KEY_BRACKETRIGHT], "follow": [KEY_F], "next_person": [KEY_N], "next_place": [KEY_B],
+		"time_stop": [KEY_T], "time_step": [KEY_Y], "time_slower": [KEY_BRACKETLEFT], "time_faster": [KEY_BRACKETRIGHT], "follow": [KEY_F], "next_person": [KEY_N], "next_place": [KEY_B], "possess": [KEY_P],
 	}
 	for action in keys:
 		if InputMap.has_action(action):
@@ -166,20 +171,69 @@ func apply_settings(save := true) -> void:
 		settings.save_file()
 
 func load_world() -> void:
+	release()
 	var data := life.load_saved()
 	var you: Variant = data.get("player")
-	if you is Dictionary and ["x", "y", "z", "yaw", "pitch"].all(func(k): return you.get(k) is float):
-		player.position = Vector3(you.x, you.y, you.z)
-		player.yaw = you.yaw
-		player.pitch = you.pitch
-		player._apply_look()
+	if you is Dictionary and ["x", "y", "z", "yaw", "pitch"].all(func(k): return you.get(k) is float and is_finite(you[k])):
+		if absf(you.x) <= WorldTerrain.HALF and absf(you.z) <= WorldTerrain.HALF:
+			player.place(Vector3(you.x, you.y, you.z), you.yaw, you.pitch)
 
 func save_world() -> void:
-	life.save({"player": {"x": player.position.x, "y": player.position.y, "z": player.position.z, "yaw": player.yaw, "pitch": player.pitch}})
+	_carry_person()
+	# While you are someone else, your own body is still where you left it.
+	var at: Vector3 = _own_body.position if possessed != null else player.position
+	var yaw: float = _own_body.yaw if possessed != null else player.yaw
+	var pitch: float = _own_body.pitch if possessed != null else player.pitch
+	life.save({"player": {"x": at.x, "y": at.y, "z": at.z, "yaw": yaw, "pitch": pitch}})
 
 func start_over() -> void:
-	life.saves.retire()
-	get_tree().reload_current_scene()
+	if life.saves.retire():
+		get_tree().reload_current_scene()
+	else:
+		ui.hint.text = "Could not put the old world away, so nothing was changed."
+
+## Step into the selected person: you walk as them until you let go.
+func possess() -> void:
+	if mode != Mode.GOD or life.selected == null:
+		return
+	var view := life.selected
+	if not life.state.possess(view.person.id):
+		return
+	_own_body = {"position": player.position, "yaw": player.yaw, "pitch": player.pitch}
+	possessed = view
+	var at: Vector2 = view.person.position
+	player.place(Vector3(at.x, terrain.height_at(at.x, at.y) + 0.1, at.y), view.body.rotation.y, -0.05)
+	player.may_stand = life.navigation.may_step
+	view.visible = false
+	life.clear_selection()
+	set_mode(Mode.WALK)
+
+## Hand them back where they stand, and put your own body back where you left it.
+func release() -> void:
+	if possessed == null:
+		return
+	_carry_person()
+	var view := possessed
+	possessed = null
+	life.state.release()
+	view.body.rotation.y = player.yaw
+	view.snap()
+	view.visible = true
+	player.may_stand = Callable()
+	player.frozen = false
+	player.place(_own_body.position, _own_body.yaw, _own_body.pitch)
+
+func let_go() -> void:
+	var view := possessed
+	god.focus = player.position
+	set_mode(Mode.GOD)
+	life.selected = view
+	life.following = true
+
+## The walking body is the controller; the person in the world goes where it goes.
+func _carry_person() -> void:
+	if possessed != null:
+		possessed.person.position = Vector2(player.position.x, player.position.z)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and life != null:
@@ -189,6 +243,9 @@ func set_mode(next: Mode) -> void:
 	# Leaving play is a good moment to save.
 	if (mode == Mode.WALK or mode == Mode.GOD) and next != Mode.WALK and next != Mode.GOD:
 		save_world()
+	# Going above or to the title hands them back. Pausing does not.
+	if next == Mode.GOD or next == Mode.TITLE:
+		release()
 	mode = next
 	get_tree().paused = mode == Mode.PAUSED
 	life.held = mode == Mode.TITLE
@@ -209,7 +266,9 @@ func set_mode(next: Mode) -> void:
 		Mode.TITLE:
 			ui.show_only(ui.title_panel)
 			ui.hint.text = "version " + str(ProjectSettings.get_setting("application/config/version"))
-			if life.refused != "":
+			if life.saves.blocked != "":
+				ui.hint.text += "  ·  " + life.saves.blocked + " is damaged and could not be moved: nothing will be saved"
+			elif life.refused != "":
 				ui.hint.text += "  ·  a save could not be read and was kept as " + life.refused
 		Mode.PAUSED:
 			ui.show_only(ui.pause_panel)
@@ -217,6 +276,8 @@ func set_mode(next: Mode) -> void:
 		Mode.WALK:
 			ui.show_only(null)
 			ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  Space jump  ·  Tab God View  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
+			if possessed != null:
+				ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  P or Tab let go  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
 		Mode.GOD:
 			ui.show_only(null)
 			ui.hint.text = "WASD move  ·  drag or arrows turn  ·  scroll or Q/E zoom  ·  click people, water, food  ·  B places  ·  F follow  ·  T stop time  ·  [ ] speed  ·  Tab return  ·  Esc pause"
@@ -256,18 +317,31 @@ func _show_status() -> void:
 	ui.clock.visible = playing
 	var pace := "stopped" if not life.running else "x%d" % int(life.speed())
 	ui.clock.text = "%s   %s" % [life.state.clock_text(), pace]
+	if life.saves.blocked != "":
+		ui.clock.text += "   NOT SAVING"
+	if possessed != null:
+		var who: Dictionary = possessed.person
+		ui.clock.text += "\nYou are %s  ·  %s" % [who.name, life.state.need_text(who)]
+		# A stopped world holds the person you are in, too.
+		player.frozen = not life.running
 	# A place that is gone takes its card and ring with it.
 	if life.selected_place != "" and life.state.place_lines(life.selected_place).is_empty():
 		life.clear_selection()
 	ui.person_card.visible = mode == Mode.GOD and (life.selected != null or life.selected_place != "")
 	life.marker.visible = mode == Mode.GOD and life.selected_place != ""
 	ui.follow_button.visible = life.selected != null
+	ui.possess_button.visible = life.selected != null
 	if ui.person_card.visible:
 		if life.selected == null:
 			ui.person_text.text = life.describe_place(life.selected_place)
 		else:
 			ui.person_text.text = life.describe(life.selected)
 		ui.follow_button.text = "Stop following (F)" if life.following else "Follow (F)"
+		if life.selected != null:
+			var who: Dictionary = life.selected.person
+			var why := life.state.cannot_possess(who)
+			ui.possess_button.disabled = why != ""
+			ui.possess_button.text = "Possess %s (P)" % who.name if why == "" else "Cannot possess: %s is %s" % [who.name, why]
 		ui.person_card.reset_size()
 	# The mouse is busy looking around on foot, so buttons only appear from above.
 	ui.time_bar.visible = mode == Mode.GOD
@@ -335,6 +409,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		change_speed(1)
 	elif playing and event.is_action_pressed("time_slower"):
 		change_speed(-1)
+	elif mode == Mode.GOD and event.is_action_pressed("possess"):
+		possess()
+	elif mode == Mode.WALK and possessed != null and event.is_action_pressed("possess"):
+		let_go()
 	elif mode == Mode.GOD and event.is_action_pressed("follow"):
 		toggle_follow()
 	elif mode == Mode.GOD and event.is_action_pressed("next_person"):
@@ -354,6 +432,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			set_mode(Mode.PAUSED)
 		elif mode == Mode.PAUSED:
 			set_mode(paused_from)
+	elif mode == Mode.WALK and possessed != null and event.is_action_pressed("switch_view"):
+		let_go()
 	elif event.is_action_pressed("switch_view") and (mode == Mode.WALK or mode == Mode.GOD):
 		if mode == Mode.WALK:
 			god.focus = player.position

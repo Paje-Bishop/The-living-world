@@ -30,3 +30,17 @@ func path(from: Vector2, to: Vector2) -> PackedVector2Array:
 	if not out.is_empty():
 		out.append(to)
 	return out
+
+## Whether someone walking freely may move between two nearby points: onto open ground
+## only, and not through the corner between two blocked cells.
+func may_step(from: Vector2, to: Vector2) -> bool:
+	var a := Vector2i(from.round())
+	var b := Vector2i(to.round())
+	if a == b:
+		return true
+	if not _open(b):
+		return false
+	return a.x == b.x or a.y == b.y or (_open(Vector2i(a.x, b.y)) and _open(Vector2i(b.x, a.y)))
+
+func _open(cell: Vector2i) -> bool:
+	return grid.is_in_boundsv(cell) and not grid.is_point_solid(cell)

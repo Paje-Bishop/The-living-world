@@ -21,6 +21,10 @@ var landmarks: Array[Dictionary] = []
 ## Given (from, to), returns points to walk through. Empty means no way there.
 var find_path := func(from: Vector2, to: Vector2) -> PackedVector2Array: return PackedVector2Array([from, to])
 
+## Id of the person a player is walking as. Their own will is set aside; their needs still
+## grow. Not saved.
+var possessed := ""
+
 var _leftover := 0.0
 
 func day() -> int:
@@ -82,6 +86,40 @@ func step() -> void:
 			p.tiredness = mini(100, p.tiredness + 1)
 		_live(p)
 
+## Why this person cannot be taken over right now; empty if they can.
+func cannot_possess(p: Dictionary) -> String:
+	if p.activity == "sleeping":
+		return "sleeping"
+	for key in NEEDS:
+		if p.activity == NEEDS[key].doing:
+			return NEEDS[key].doing
+	return ""
+
+## An errand they were on the way to is dropped; nothing has been used yet.
+func possess(id: String) -> bool:
+	for p in people:
+		if p.id == id and possessed == "" and cannot_possess(p) == "":
+			_set_idle(p)
+			p.activity = "led by you"
+			possessed = id
+			return true
+	return false
+
+## They stay where they are and decide for themselves from the next minute.
+func release() -> void:
+	for p in people:
+		if p.id == possessed:
+			_set_idle(p)
+	possessed = ""
+
+func _set_idle(p: Dictionary) -> void:
+	p.activity = "idle"
+	p.need = ""
+	p.target = ""
+	p.why = ""
+	p.timer = 0
+	p.path = PackedVector2Array()
+
 func is_night() -> bool:
 	var hour := (minute % MINUTES_PER_DAY) / 60.0
 	return hour >= Tuning.BEDTIME or hour < Tuning.SUNRISE
@@ -90,6 +128,8 @@ func _wants_sleep(p: Dictionary) -> bool:
 	return p.tiredness >= Tuning.EXHAUSTED or (is_night() and p.tiredness >= Tuning.BED_TIRED)
 
 func _live(p: Dictionary) -> void:
+	if p.id == possessed:
+		return
 	if p.activity == "sleeping":
 		_sleep(p)
 	elif NEEDS.has(p.need) and p.activity == NEEDS[p.need].doing:
@@ -406,6 +446,8 @@ func to_dict() -> Dictionary:
 			"tiredness": p.tiredness, "slept_from": p.slept_from, "why": p.why, "activity": p.activity, "need": p.need,
 			"target": p.target, "timer": p.timer, "x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y,
 			"path": Array(p.path).map(func(v: Vector2): return [v.x, v.y])})
+		if p.id == possessed:
+			saved_people[-1].activity = "idle"
 	var saved_sources := []
 	for s in sources:
 		if s.has("stock"):
@@ -419,6 +461,7 @@ func to_dict() -> Dictionary:
 func apply_dict(data: Variant) -> bool:
 	if not _is_usable(data):
 		return false
+	possessed = ""
 	minute = int(data.get("minute", START_MINUTE))
 	_restock(data.get("sources", []))
 	for entry in data.people:

@@ -17,9 +17,11 @@ Tab (or G) switches view. Esc pauses.
 
 In God View, buttons at the top pause, step and change the speed of time. Click a person for their card, with Follow and Close buttons. Moving the camera yourself stops following. Click the spring or the berry bush (or press B to jump to them) to see who is heading there and who used it last. The bush holds three servings and ripens another every eight game hours; water never runs out. Esc closes a card.
 
+To walk as someone, open their card and press P or click Possess. P or Tab lets go, and they carry on from where you left them. You can only walk for now: they get hungry and thirsty while you lead them, and cannot eat or drink until you let go. Someone who is eating, drinking or asleep cannot be taken over until they finish.
+
 People walk home and sleep at night. With nothing pressing they sit, look around, or walk to the water's edge or the trees.
 
-A save the game cannot use is never overwritten: it is kept beside the world file as `world.json.refused-N`.
+A save the game cannot use is never overwritten: it is kept beside the world file as `world.json.refused-N`. If it cannot be moved there, nothing is saved until the file has been moved away by hand, and the screen says so.
 
 The numbers that decide how the world feels (day length, needs, walk speed, light) are in `scripts/sim/tuning.gd`.
 
