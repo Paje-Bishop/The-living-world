@@ -256,6 +256,9 @@ func _show_status() -> void:
 	ui.clock.visible = playing
 	var pace := "stopped" if not life.running else "x%d" % int(life.speed())
 	ui.clock.text = "%s   %s" % [life.state.clock_text(), pace]
+	# A place that is gone takes its card and ring with it.
+	if life.selected_place != "" and life.state.place_lines(life.selected_place).is_empty():
+		life.clear_selection()
 	ui.person_card.visible = mode == Mode.GOD and (life.selected != null or life.selected_place != "")
 	life.marker.visible = mode == Mode.GOD and life.selected_place != ""
 	ui.follow_button.visible = life.selected != null
@@ -337,7 +340,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif mode == Mode.GOD and event.is_action_pressed("next_person"):
 		life.select_next()
 	elif mode == Mode.GOD and event.is_action_pressed("next_place"):
-		god.focus = life.next_place()
+		var at: Variant = life.next_place()
+		if at != null:
+			god.focus = at
 	elif event.is_action_pressed("pause") and ui.settings_panel.visible:
 		ui.close_settings()
 	elif mode == Mode.GOD and (life.selected != null or life.selected_place != "") and event.is_action_pressed("pause"):

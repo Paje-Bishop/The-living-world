@@ -258,6 +258,8 @@ func _check_food_and_saving() -> void:
 
 	var copy := WorldState.new()
 	copy.add_person("p", "Test", 0, Vector2.ZERO, 0)
+	copy.add_source("w", Vector2(5, 0))
+	copy.add_source("f", Vector2(-5, 0), "food")
 	var text := JSON.stringify(w.to_dict())
 	check(copy.apply_dict(JSON.parse_string(text)) and JSON.stringify(copy.to_dict()) == text, "a saved world loads back exactly")
 	check(not copy.apply_dict({"version": 99}) and copy.minute == w.minute, "an unknown save is refused, not half-loaded")
@@ -487,6 +489,108 @@ func _check_places() -> void:
 	life.running = true
 	await tap(KEY_TAB)
 
+## Two hungry people standing at a bush with one serving left.
+func _last_berry() -> WorldState:
+	var w := WorldState.new()
+	var bush := w.add_source("f", Vector2(6, 0), "food")
+	bush.stock = 1
+	bush.regrow_at = w.minute + Tuning.BERRY_REGROW
+	w.add_person("a", "A", 0, Vector2.ZERO, 0, 70)
+	w.add_person("b", "B", 0, Vector2.ZERO, 0, 70)
+	return w
+
+## Berries run out and ripen again.
+func _check_berries() -> void:
+	var w := _last_berry()
+	var bush: Dictionary = w.sources[0]
+	var a: Dictionary = w.people[0]
+	var b: Dictionary = w.people[1]
+	for i in 20:
+		w.step()
+		if a.activity == "eating":
+			break
+	check(a.activity == "eating" and b.activity == "eating" and bush.stock == 1, "setting out and starting to eat take nothing yet")
+	w.advance(10)
+	check(bush.stock == 0 and w.events.size() == 1 and w.events[0].person == "a" and b.hunger >= 70,
+		"the last serving feeds one person, once")
+	w.advance(10)
+	check(b.position.distance_to(b.home) <= Tuning.REACH and b.activity == "looking for food" and bush.stock == 0,
+		"the other goes home to wait (%s)" % b.activity)
+	check("none to be had" in w.why_text(b), "their card says why")
+	var said := "\n".join(w.place_lines("f"))
+	check("Picked bare" in said and "Next ripens: " in said, "a bare bush says so and when it ripens")
+
+	var ripe_at: int = bush.regrow_at
+	w.advance(ripe_at - w.minute - 1)
+	check(bush.stock == 0 and w.events.size() == 1, "nothing ripens early")
+	w.advance(60)
+	check(w.events.size() == 2 and w.events[1].person == "b" and w.events[1].after == w.events[1].before - 50, "when one ripens the one who waited eats it")
+	w.advance(Tuning.BERRY_REGROW * (Tuning.BERRY_STOCK + 1))
+	check(bush.stock <= bush.capacity and bush.stock > 0, "it fills again, never past full")
+
+	# Saved mid-meal, and saved with the bush bare: both carry on like the world never closed.
+	for after in [6, 25]:
+		var on := _last_berry()
+		on.advance(after)
+		var back := _last_berry()
+		back.apply_dict(JSON.parse_string(JSON.stringify(on.to_dict())))
+		var doing: String = "%s/%s, %d left" % [on.people[0].activity, on.people[1].activity, on.sources[0].stock]
+		var same := true
+		for i in Tuning.BERRY_REGROW + 120:
+			on.step()
+			back.step()
+			if JSON.stringify(on.to_dict()) != JSON.stringify(back.to_dict()):
+				same = false
+				break
+		check(same and on.events.size() >= 2, "reloaded after %d minutes (%s) plays out the same through regrowth" % [after, doing])
+
+	var old := _last_berry()
+	check(old.apply_dict({"version": 1, "minute": 600, "people": [], "events": []})
+		and old.sources[0].stock == Tuning.BERRY_STOCK and old.sources[0].regrow_at == 0, "an older save loads with a full bush")
+	check(not old.apply_dict({"version": 1, "minute": 900, "people": [], "sources": [{"id": "f"}]}) and old.minute == 600,
+		"a save with a damaged bush record is refused, not half-loaded")
+
+	# And what you see.
+	var life: Life = main.life
+	var real := life.state
+	var source: Dictionary = real.sources[1]
+	var node: MeshInstance3D = life.bushes["berries-1"].node
+	life.running = false
+	await tap(KEY_TAB)
+	source.stock = 0
+	source.regrow_at = real.minute + 300
+	life.select_place("berries-1")
+	main.god.focus = life.place_position(source)
+	main.god.distance = 9.0
+	main.god.pitch = 0.8
+	await frames(20)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(node.mesh == life.bushes["berries-1"].bare and "Picked bare" in main.ui.person_text.text, "the picked bush looks bare and its card agrees")
+	await shot("15_bare")
+	source.stock = source.capacity
+	source.regrow_at = 0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(node.mesh == life.bushes["berries-1"].ripe and "3 of 3" in main.ui.person_text.text, "the berries come back")
+	await shot("16_ripe")
+
+	# Places that are not there.
+	life.select_place("gone")
+	check(life.selected_place == "", "an unknown place cannot be selected")
+	life.selected_place = "gone"
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(life.selected_place == "" and not main.ui.person_card.visible and not life.marker.visible, "a removed place takes its card and ring with it")
+	var kept := real.sources
+	var none: Array[Dictionary] = []
+	real.sources = none
+	await tap(KEY_B)
+	check(life.selected_place == "" and life.next_place() == null, "B does nothing when there are no places")
+	real.sources = kept
+	life.running = true
+	await tap(KEY_TAB)
+
 ## A borrowed model with walk and idle but nothing for sleeping.
 func _check_borrowed_animation() -> void:
 	var model := Node3D.new()
@@ -645,6 +749,7 @@ func _run() -> void:
 	await _check_rest()
 	await _check_continuity()
 	await _check_places()
+	await _check_berries()
 	await _check_borrowed_animation()
 	await _check_low_setting()
 	main.settings.quality = 1

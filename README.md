@@ -15,7 +15,7 @@ Download `TheLivingWorld-mac.zip` from the latest release, unzip it, right-click
 
 Tab (or G) switches view. Esc pauses.
 
-In God View, buttons at the top pause, step and change the speed of time. Click a person for their card, with Follow and Close buttons. Moving the camera yourself stops following. Click the spring or the berry bush (or press B to jump to them) to see who is heading there and who used it last. Esc closes a card.
+In God View, buttons at the top pause, step and change the speed of time. Click a person for their card, with Follow and Close buttons. Moving the camera yourself stops following. Click the spring or the berry bush (or press B to jump to them) to see who is heading there and who used it last. The bush holds three servings and ripens another every eight game hours; water never runs out. Esc closes a card.
 
 People walk home and sleep at night.
 

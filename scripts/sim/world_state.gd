@@ -42,6 +42,9 @@ func add_person(id: String, person_name: String, birth_day: int, position: Vecto
 
 func add_source(id: String, position: Vector2, place := "water") -> Dictionary:
 	var s := {"id": id, "position": position, "available": true, "place": place}
+	# Only food runs out. "regrow_at" is the minute the next serving ripens, 0 when full.
+	if place == "food":
+		s.merge({"capacity": Tuning.BERRY_STOCK, "stock": Tuning.BERRY_STOCK, "regrow_at": 0})
 	sources.append(s)
 	return s
 
@@ -58,6 +61,10 @@ func partial() -> float:
 
 func step() -> void:
 	minute += 1
+	for s in sources:
+		if s.has("stock") and s.regrow_at > 0 and minute >= s.regrow_at:
+			s.stock += 1
+			s.regrow_at = minute + Tuning.BERRY_REGROW if s.stock < s.capacity else 0
 	for p in people:
 		var asleep: bool = p.activity == "sleeping"
 		for key in NEEDS:
@@ -87,15 +94,33 @@ func _live(p: Dictionary) -> void:
 	elif NEEDS.has(p.need) and p.activity == NEEDS[p.need].going:
 		_walk(p)
 	else:
+		var unmet := ""
 		for key in NEEDS:
-			if p[key] >= NEEDS[key].at and _seek(p, key):
-				return
+			if p[key] >= NEEDS[key].at:
+				if _seek(p, key):
+					return
+				if unmet == "":
+					unmet = key
 		if p.need == "rest":
 			_walk(p)
 		elif _wants_sleep(p):
 			_go_to_bed(p)
 		elif p.activity == "going home":
 			_walk(p)
+		elif unmet != "":
+			_wait(p, unmet)
+
+## Nothing to be had. They go home and try again each minute, rather than stand where they stopped.
+func _wait(p: Dictionary, key: String) -> void:
+	p.need = ""
+	p.target = ""
+	if not _at_home(p):
+		p.path = find_path.call(p.position, p.home)
+		if not p.path.is_empty():
+			p.activity = "going home"
+			_walk(p)
+			return
+	p.activity = NEEDS[key].searching
 
 ## Home to sleep. With no way there they lie down where they are; nobody is moved by magic.
 func _go_to_bed(p: Dictionary) -> void:
@@ -150,17 +175,20 @@ func _source(id: String) -> Dictionary:
 			return s
 	return {}
 
-## The thing being used must be the one they set out for: still there and in reach.
+func _has_serving(s: Dictionary) -> bool:
+	return s.available and int(s.get("stock", 1)) > 0
+
+## The thing being used must be the one they set out for: still stocked and in reach.
 func _can_use(p: Dictionary) -> bool:
 	var s := _source(p.target)
-	return not s.is_empty() and s.available and p.position.distance_to(s.position) <= REACH
+	return not s.is_empty() and _has_serving(s) and p.position.distance_to(s.position) <= REACH
 
 ## The usable source with the shortest way to it, as {id, path}. Empty if there is none.
 func _best_source(p: Dictionary, key: String) -> Dictionary:
 	var best := {}
 	var best_length := INF
 	for s in sources:
-		if not s.available or s.place != NEEDS[key].place:
+		if not _has_serving(s) or s.place != NEEDS[key].place:
 			continue
 		var path: PackedVector2Array = find_path.call(p.position, s.position)
 		if path.is_empty():
@@ -179,11 +207,6 @@ func _best_source(p: Dictionary, key: String) -> Dictionary:
 func _seek(p: Dictionary, key: String) -> bool:
 	var best := _best_source(p, key)
 	if best.is_empty():
-		# Someone on their way to bed carries on to bed.
-		if p.need != "rest":
-			p.need = ""
-			p.target = ""
-			p.activity = NEEDS[key].searching
 		return false
 	p.path = best.path
 	p.need = key
@@ -216,7 +239,7 @@ func _walk(p: Dictionary) -> void:
 		p.path = PackedVector2Array()
 		p.activity = need.doing
 		p.timer = need.minutes
-	elif s.is_empty() or not s.available or path.is_empty():
+	elif s.is_empty() or not _has_serving(s) or path.is_empty():
 		p.path = PackedVector2Array()
 		p.activity = need.searching
 		p.need = ""
@@ -232,6 +255,12 @@ func _finish(p: Dictionary) -> void:
 	if not usable:
 		p.activity = need.searching
 		return
+	# The serving is taken now, not when they set out: whoever finishes first gets the last one.
+	var s := _source(source_id)
+	if s.has("stock"):
+		s.stock -= 1
+		if s.regrow_at == 0:
+			s.regrow_at = minute + Tuning.BERRY_REGROW
 	var before: int = p[key]
 	p[key] = maxi(0, before - int(need.relief))
 	_record(p, need.done, source_id, before, p[key], key)
@@ -252,6 +281,11 @@ func why_text(p: Dictionary) -> String:
 		return "Because they are worn out" if p.why == "exhausted" else "Because it is night and they are tired"
 	if NEEDS.has(p.need):
 		return "Because of " + String(p.need)
+	for key in NEEDS:
+		if p[key] >= NEEDS[key].at:
+			var stocked := sources.any(func(s): return s.place == NEEDS[key].place and _has_serving(s))
+			if not stocked or p.activity == NEEDS[key].searching:
+				return "Wants %s, but there is none to be had" % NEEDS[key].place
 	return ""
 
 ## Plain facts about one spring or bush. Empty for an unknown id.
@@ -263,7 +297,14 @@ func place_lines(id: String) -> Array[String]:
 	var water: bool = s.place == "water"
 	lines.append("Spring" if water else "Berry bush")
 	lines.append("Water to drink" if water else "Berries to eat")
-	lines.append("Never runs out" if s.available else "Nothing here right now")
+	if not s.available:
+		lines.append("Nothing here right now")
+	elif not s.has("stock"):
+		lines.append("Never runs out")
+	else:
+		lines.append("%d of %d servings ripe" % [s.stock, s.capacity] if s.stock > 0 else "Picked bare")
+		if s.regrow_at > 0:
+			lines.append("Next ripens: " + time_text(s.regrow_at))
 	var users := 0
 	for p in people:
 		if p.target != id or not NEEDS.has(p.need):
@@ -301,7 +342,12 @@ func to_dict() -> Dictionary:
 			"tiredness": p.tiredness, "slept_from": p.slept_from, "why": p.why, "activity": p.activity, "need": p.need,
 			"target": p.target, "timer": p.timer, "x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y,
 			"path": Array(p.path).map(func(v: Vector2): return [v.x, v.y])})
-	return {"version": SAVE_VERSION, "minute": minute, "people": saved_people, "events": events.duplicate(true)}
+	var saved_sources := []
+	for s in sources:
+		if s.has("stock"):
+			saved_sources.append({"id": s.id, "stock": s.stock, "regrow_at": s.regrow_at})
+	return {"version": SAVE_VERSION, "minute": minute, "people": saved_people, "sources": saved_sources,
+		"events": events.duplicate(true)}
 
 ## Applies a save on top of a freshly set up world. Returns false, changing nothing, if it is not usable.
 ## What someone was doing carries on, along the same route if the save has one. Saves from
@@ -312,7 +358,13 @@ func apply_dict(data: Variant) -> bool:
 	for entry in data.people:
 		if not entry is Dictionary or not entry.has_all(["id", "x", "z"]):
 			return false
+	if not data.get("sources", []) is Array:
+		return false
+	for entry in data.get("sources", []):
+		if not entry is Dictionary or not entry.has_all(["id", "stock", "regrow_at"]):
+			return false
 	minute = int(data.get("minute", START_MINUTE))
+	_restock(data.get("sources", []))
 	for entry in data.people:
 		for p in people:
 			if p.id != entry.id:
@@ -328,6 +380,19 @@ func apply_dict(data: Variant) -> bool:
 			e[key] = int(e[key])
 		events.append(e)
 	return true
+
+## Saves from before berries ran out have no stock: those bushes start full.
+func _restock(saved: Array) -> void:
+	for s in sources:
+		if not s.has("stock"):
+			continue
+		s.stock = s.capacity
+		s.regrow_at = 0
+		for entry in saved:
+			if entry.id == s.id:
+				s.stock = clampi(int(entry.stock), 0, s.capacity)
+				if s.stock < s.capacity:
+					s.regrow_at = int(entry.regrow_at) if int(entry.regrow_at) > 0 else minute + Tuning.BERRY_REGROW
 
 func _resume(p: Dictionary, entry: Dictionary) -> void:
 	p.activity = String(entry.get("activity", "idle"))

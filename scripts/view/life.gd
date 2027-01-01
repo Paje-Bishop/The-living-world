@@ -16,6 +16,8 @@ var selected: PersonView
 var selected_place := ""
 var marker: MeshInstance3D
 var _terrain: WorldTerrain
+## Food bushes that can be drawn picked bare, by source id.
+var bushes := {}
 var following := false
 var saves := SaveGame.new()
 var _since_save := 0.0
@@ -41,11 +43,28 @@ func setup(terrain: WorldTerrain, scenery: Scenery) -> void:
 	bush.mesh = scenery.library.mesh("berries")
 	bush.position = Vector3(berries.x, terrain.height_at(berries.x, berries.y), berries.y)
 	add_child(bush)
+	# A borrowed bush model is left as it is; only ours knows which part is the berries.
+	if not scenery.library.has_override("berries"):
+		bushes["berries-1"] = {"node": bush, "ripe": bush.mesh, "bare": _without_last_surface(bush.mesh)}
 	for p in state.people:
 		var view := PersonView.new()
 		add_child(view)
 		view.setup(p, terrain, scenery.library)
 		views.append(view)
+
+func _without_last_surface(full: Mesh) -> ArrayMesh:
+	var bare := ArrayMesh.new()
+	for i in full.get_surface_count() - 1:
+		bare.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, full.surface_get_arrays(i))
+		bare.surface_set_material(i, full.surface_get_material(i))
+	return bare
+
+## Berries show while there are any to pick.
+func _show_stock() -> void:
+	for s in state.sources:
+		if bushes.has(s.id):
+			var b: Dictionary = bushes[s.id]
+			b.node.mesh = b.ripe if s.stock > 0 else b.bare
 
 func _open_spot(terrain: WorldTerrain, near: Vector2) -> Vector2:
 	for r in 20:
@@ -80,6 +99,7 @@ func _process(delta: float) -> void:
 	var pace := 0.0 if held else speed()
 	state.advance(delta * pace * Tuning.MINUTES_PER_SECOND)
 	_since_save += delta
+	_show_stock()
 	for v in views:
 		v.refresh(delta * maxf(1.0, pace), running and not held)
 
@@ -101,16 +121,21 @@ func place_position(source: Dictionary) -> Vector3:
 	var at: Vector2 = source.position
 	return Vector3(at.x, _terrain.height_at(at.x, at.y), at.y)
 
+## An id that is not there leaves nothing selected.
 func select_place(id: String) -> void:
 	selected = null
 	following = false
-	selected_place = id
+	selected_place = ""
 	for s in state.sources:
 		if s.id == id:
+			selected_place = id
 			marker.position = place_position(s) + Vector3(0, 0.25, 0)
 
-## The next spring or bush, as a position to look at.
-func next_place() -> Vector3:
+## The next spring or bush, as a position to look at. Null when there are none.
+func next_place() -> Variant:
+	if state.sources.is_empty():
+		selected_place = ""
+		return null
 	var i := -1
 	for k in state.sources.size():
 		if state.sources[k].id == selected_place:

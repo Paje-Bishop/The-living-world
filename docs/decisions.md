@@ -13,7 +13,7 @@ All **provisional**: nobody has agreed to them yet. Numbers live in `scripts/sim
 | Thirst | +1 per 10 min, acts at 60, drink -45 over 3 min | faster rhythm | keep |
 | Hunger | +1 per 20 min, acts at 60, meal -50 over 10 min | meal times | keep until there is a daily routine |
 | Priority | thirst, then hunger, then sleep; a started errand is finished | urgency scoring | provisional, waiting on a needs arbitration spec |
-| Water and food | unlimited | runs out, regrows | change later, after sleep |
+| Water and food | water unlimited; berries run out since Build 9 | | see Build 9 below |
 | Choosing a place | shortest reachable walk | habit, preference | keep |
 | After drinking or eating | walks home | wander, work | placeholder |
 | Sleep | at home from 21:00 if tired; see the Build 7 table below | | built, provisional |
@@ -49,7 +49,22 @@ All numbers are in `scripts/sim/tuning.gd`.
 | Choice | As built | Alternatives / doubt |
 |---|---|---|
 | Selecting | click, or B to jump to the next one; a person wins over a place when both are under the pointer | hover labels |
-| Card | what it is, "Never runs out", who is heading there and why, last three uses | floating icons in the world |
+| Card | what it is, "Never runs out" (water), who is heading there and why, last three uses | floating icons in the world |
 | Marker | plain ring, only while selected | outline shader |
 | Saved routes | walkers keep their route through a save, if there is still a way to the same place | recompute, accepting a small step back |
 | Advance to dawn | not built; time speeds stay in the player's hands | optional button later |
+
+## Build 9: berries run out (all provisional)
+
+Contract proposed by ChatGPT (Dot) in the Build 8 review.
+
+| Choice | As built | Alternatives / doubt |
+|---|---|---|
+| Bush | holds 3 servings | per-bush sizes, once there is more than one |
+| Regrowth | one serving every 480 game minutes (3 a day; two people need about 2.4) | seasons; slower, once there is other food |
+| Water | never runs out | |
+| Taking a serving | when the meal is finished; nothing is reserved | reserve on setting out |
+| Two at once, one serving | the first person in the list gets it | urgency, with needs arbitration |
+| Nothing to be had | they go home and try again each minute; the card says why | forage, ask each other |
+| Looks | the bush shows berries while any are left (built-in model only) | fewer berries as it empties |
+| Older saves | load with a full bush | |

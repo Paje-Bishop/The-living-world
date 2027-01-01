@@ -31,6 +31,11 @@ const NEEDS := {
 		"doing": "eating", "searching": "looking for food", "done": "ate"},
 }
 
+# ---- Berries -------------------------------------------------------------
+## Servings a bush holds, and game minutes for one to ripen again. Water never runs out.
+const BERRY_STOCK := 3
+const BERRY_REGROW := 480
+
 # ---- Rest ----------------------------------------------------------------
 ## Tiredness runs 0 to 100, like the needs above.
 const TIRE_EVERY := 12  # game minutes awake per point
