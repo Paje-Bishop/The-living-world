@@ -15,11 +15,21 @@ var _limbs: Array[Node3D] = []
 var _phase := 0.0
 var _look := 0.0
 var _wave := 0.0
+## The built-in figure's materials and their dry colors, so rain can darken them.
+var _dry := {}
+var _shown_wet := 0
+## A faint copy of the figure drawn through leaves, so someone under a tree can still be found.
+var _through := StandardMaterial3D.new()
+var _showing_through := false
 
 func setup(p: Dictionary, t: WorldTerrain, library: ModelLibrary) -> void:
 	person = p
 	terrain = t
 	add_child(body)
+	_through.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_through.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_through.no_depth_test = true
+	_through.albedo_color = Color(1.0, 0.86, 0.6, 0.4)
 	var custom := library.scene("person")
 	if custom != null:
 		body.add_child(custom)
@@ -51,6 +61,7 @@ func _part(parent: Node3D, mesh: Mesh, at: Vector3, color: Color) -> void:
 	m.position = at
 	m.material_override = mat
 	parent.add_child(m)
+	_dry[mat] = color
 
 func _capsule(radius: float, height: float) -> CapsuleMesh:
 	var c := CapsuleMesh.new()
@@ -93,6 +104,16 @@ func refresh(delta: float, running: bool) -> void:
 	var target := _spot()
 	var move := target - position
 	position = position.lerp(target, minf(1.0, delta * 8.0))
+	var under: bool = person.activity == "sheltering"
+	if under != _showing_through:
+		_showing_through = under
+		for mat: StandardMaterial3D in _dry:
+			mat.next_pass = _through if under else null
+	var wet := int(person.get("wet", 0))
+	if wet != _shown_wet:
+		_shown_wet = wet
+		for mat: StandardMaterial3D in _dry:
+			mat.albedo_color = (_dry[mat] as Color).darkened(0.45 * wet / 100.0)
 	var hailing: bool = int(person.get("hail_left", 0)) > 0
 	var walking: bool = not hailing and (String(person.activity).begins_with("walking") or person.activity == "going home")
 	var busy: bool = person.activity in ["drinking", "eating"]

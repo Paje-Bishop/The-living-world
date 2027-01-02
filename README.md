@@ -21,6 +21,8 @@ People with nothing pressing stop to greet each other, and later wave to someone
 
 To walk as someone, open their card and press P or click Possess. P or Tab lets go, and they carry on from where you left them. They get hungry and thirsty while you lead them: stand at the spring or the berry bush and press E to drink or eat. It takes as long as it does for anyone, you stand still until it is done, and P or Tab drops it unfinished. Someone who is eating, drinking or asleep cannot be taken over until they finish.
 
+It rains once a day, by day. People caught out get wet, and with nothing pressing they walk to a nearby tree and wait it out; thirst and hunger still come first. Getting wet does them no harm yet.
+
 People walk home and sleep at night. With nothing pressing they sit, look around, or walk to the water's edge or the trees.
 
 A save the game cannot use is never overwritten: it is kept beside the world file as `world.json.refused-N`. If it cannot be moved there, nothing is saved until the file has been moved away by hand, and the screen says so.

@@ -67,6 +67,19 @@ const HAIL_MINUTES := 3
 const HAIL_AFTER := 60  # game minutes after meeting before it is worth a wave
 const HAIL_AGAIN := 120  # and before they wave to that person again
 
+# ---- Rain ----------------------------------------------------------------
+## One spell a day, by day only: nobody has a roof to sleep under yet.
+const RAIN_FIRST := 10 * 60 + 30  # minute of day 1, so a new world sees it early
+const RAIN_EARLIEST := 9 * 60  # on later days it starts some time in the next eight hours
+const RAIN_WINDOW := 8 * 60
+const RAIN_MIN := 60
+const RAIN_MAX := 120
+## Wetness runs 0 to 100: up this much a minute in the open, down one a minute when dry.
+const WET_RATE := 2
+const WET_SEEK := 35  # with nothing pressing, they go to stand under a tree
+const CANOPY := 1.8  # metres from a trunk that stay dry
+const SHELTER_SEARCH := 30.0  # how far off they will look for a tree
+
 # ---- Camera and saving ----------------------------------------------------
 ## While following someone the camera looks down at least this steeply (radians).
 const FOLLOW_PITCH := 0.75

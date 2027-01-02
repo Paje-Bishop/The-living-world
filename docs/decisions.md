@@ -168,3 +168,21 @@ Contract proposed by ChatGPT (Dot) in the Build 13 review.
 Save: the file holds `knows`. A save from before it takes memories from the meetings still in its
 history. The first save over a Build 13 world copies it to `world.json.before-14`. **Build 13 and earlier
 cannot read a save that holds a wave.**
+
+## Build 15: rain and shelter (all provisional)
+
+From ChatGPT (Dot)'s construction spec, natural cover first, with changes sent back in its thread.
+
+| Choice | Now | Alternatives |
+|---|---|---|
+| Rain | one spell a day, 60 to 120 minutes, by day only; day 1 at 10:30 | weather fronts, night rain once there are roofs |
+| Where it comes from | worked out from the world and the day, not saved | saved weather |
+| Wetness | +2 a minute in the open, -1 dry or under a tree; no harm to health | cold, illness |
+| When they look for cover | wet 35 or more, nothing pressing; thirst, hunger and bedtime come first | by temperament |
+| Cover | within 1.8 m of any trunk; nearest of six trees within 30 m with a free spot | crown size per tree, overhangs |
+| Under the tree | they wait out the rain; no greetings or waves there | talking while they wait |
+| Seeing them | a faint outline shows through the leaves | thinning the leaves |
+| Greeting and waving | a greeting no longer cuts off a wave; a wave records the meeting behind it | |
+
+Save: people gain `wet` and the spot they are making for. Older saves load dry. Build 14 can still load a
+Build 15 world; someone who was sheltering there behaves as idle.

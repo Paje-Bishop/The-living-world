@@ -18,6 +18,8 @@ var sources: Array[Dictionary] = []
 var events: Array[Dictionary] = []
 ## Places worth a walk when there is nothing else to do. Part of the island, so not saved.
 var landmarks: Array[Dictionary] = []
+## Trunks, whose branches keep the rain off. Part of the island, so not saved.
+var trees: Array[Vector2] = []
 ## Which world this is and what it grew from. A save from before these keeps the ones given
 ## at setup. Every event gets the next number, which is never used again.
 var world_id := ""
@@ -54,7 +56,7 @@ func age(person: Dictionary) -> int:
 
 func add_person(id: String, person_name: String, birth_day: int, position: Vector2, thirst: int, hunger := 0, tiredness := 0) -> Dictionary:
 	var p := {"id": id, "name": person_name, "birth_day": birth_day, "position": position, "thirst": thirst,
-		"hunger": hunger, "tiredness": tiredness, "slept_from": 0, "why": "", "activity": "idle", "need": "", "target": "", "path": PackedVector2Array(), "timer": 0, "home": position, "hail_to": "", "hail_left": 0}
+		"hunger": hunger, "tiredness": tiredness, "slept_from": 0, "why": "", "activity": "idle", "need": "", "target": "", "path": PackedVector2Array(), "wet": 0, "spot": Vector2.ZERO, "timer": 0, "home": position, "hail_to": "", "hail_left": 0}
 	people.append(p)
 	return p
 
@@ -68,6 +70,25 @@ func add_source(id: String, position: Vector2, place := "water") -> Dictionary:
 
 func add_landmark(id: String, position: Vector2, going: String, doing: String) -> void:
 	landmarks.append({"id": id, "position": position, "going": going, "doing": doing})
+
+func add_tree(at: Vector2) -> void:
+	trees.append(at)
+
+## The one rain spell of a day, as the minute it starts and the minute it stops. It comes
+## only from the world and the day, so nothing about it needs saving.
+func rain_spell(of_day: int) -> Vector2i:
+	var roll: int = rand_from_seed(hash("rain:%d:%d" % [seed_value, of_day]))[0]
+	var start := Tuning.RAIN_FIRST if of_day == 0 else Tuning.RAIN_EARLIEST + roll % Tuning.RAIN_WINDOW
+	start += of_day * MINUTES_PER_DAY
+	return Vector2i(start, start + Tuning.RAIN_MIN + (roll / 991) % (Tuning.RAIN_MAX - Tuning.RAIN_MIN + 1))
+
+func is_raining() -> bool:
+	var spell := rain_spell(day())
+	return minute >= spell.x and minute < spell.y
+
+## Dry under a tree.
+func covered(at: Vector2) -> bool:
+	return trees.any(func(t): return at.distance_squared_to(t) <= Tuning.CANOPY * Tuning.CANOPY)
 
 ## Move time forward. Whole minutes are processed one at a time so nothing is skipped.
 func advance(game_minutes: float) -> void:
@@ -86,8 +107,13 @@ func step() -> void:
 		if s.has("stock") and s.regrow_at > 0 and minute >= s.regrow_at:
 			s.stock += 1
 			s.regrow_at = minute + Tuning.BERRY_REGROW if s.stock < s.capacity else 0
+	var raining := is_raining()
 	for p in _by_urgency():
 		var asleep: bool = p.activity == "sleeping"
+		if raining and not covered(p.position):
+			p.wet = mini(100, p.wet + Tuning.WET_RATE)
+		else:
+			p.wet = maxi(0, p.wet - 1)
 		for key in NEEDS:
 			if minute % (int(NEEDS[key].every) * (Tuning.SLEEP_NEED_SLOWDOWN if asleep else 1)) == 0:
 				p[key] = mini(100, p[key] + 1)
@@ -132,6 +158,9 @@ func _notice_each_other() -> void:
 			if b.id < a.id:
 				a = people[j]
 				b = people[i]
+			# A wave already under way is not swallowed by a greeting.
+			if a.hail_left > 0 or b.hail_left > 0:
+				continue
 			var key := "%s|%s" % [a.id, b.id]
 			var gap: float = a.position.distance_to(b.position)
 			if gap > Tuning.NOTICE or not _can_meet(a) or not _can_meet(b):
@@ -252,6 +281,9 @@ func _remember_meeting(e: Dictionary) -> void:
 func _record_meeting(type: String, p: Dictionary, other: Dictionary) -> void:
 	var event := {"minute": minute, "person": p.id, "other": other.id, "type": type, "source": "",
 		"where": _where(p.position), "x": snappedf(p.position.x, 0.01), "z": snappedf(p.position.y, 0.01)}
+	# A wave keeps the number of the meeting that caused it, even once that is forgotten.
+	if type == "hailed":
+		event.cause_event = knows.get(p.id, {}).get(other.id, {}).get("event", 0)
 	_add_event(event)
 	_remember_meeting(event)
 	# A nod to someone who goes on is seen, like a wave.
@@ -278,6 +310,10 @@ func event_text(e: Dictionary, viewer := "") -> String:
 			if viewer == e.person:
 				return "Waved to %s%s" % [_name_of(e.get("other", "")), where]
 			return "%s waved to %s%s" % [_name_of(e.person), _name_of(e.get("other", "")), where]
+		"sheltered":
+			if viewer == e.person:
+				return "Took shelter under a tree"
+			return "%s took shelter under a tree" % _name_of(e.person)
 	return String(e.type).capitalize()
 
 ## The last few things that happened to one person, newest first.
@@ -442,6 +478,8 @@ func _live(p: Dictionary) -> void:
 	if p.id == possessed:
 		_use_by_hand(p)
 		return
+	if p.need == "shelter" and not is_raining():
+		_set_idle(p)
 	# A need, bedtime or sleep comes before waving.
 	if p.hail_left > 0 and not _can_meet(p):
 		_stop_hail(p)
@@ -465,6 +503,11 @@ func _live(p: Dictionary) -> void:
 			_walk(p)
 		elif _wants_sleep(p):
 			_go_to_bed(p)
+		elif p.need == "shelter":
+			if p.activity == "walking to shelter":
+				_walk(p)
+		elif p.wet >= Tuning.WET_SEEK and is_raining() and _seek_shelter(p):
+			pass
 		elif p.activity == "greeting" and unmet == "":
 			pass  # _greetings sees it through for both at once
 		elif p.hail_left > 0:
@@ -478,6 +521,35 @@ func _live(p: Dictionary) -> void:
 			_wait(p, unmet)
 		else:
 			_pass_time(p)
+
+## Make for a dry spot under a nearby tree, one nobody else is standing on. The nearest
+## few trees are tried, closest first. False if there is no way to any of them.
+func _seek_shelter(p: Dictionary) -> bool:
+	var near := trees.filter(func(t): return p.position.distance_to(t) <= Tuning.SHELTER_SEARCH)
+	near.sort_custom(func(a, b):
+		var x: float = p.position.distance_squared_to(a)
+		var y: float = p.position.distance_squared_to(b)
+		return x < y if x != y else a < b)
+	for tree: Vector2 in near.slice(0, 6):
+		var spots := []
+		for i in 8:
+			var at: Vector2 = tree + Vector2.from_angle(TAU * i / 8.0) * (Tuning.CANOPY * 0.7)
+			if not people.any(func(o): return o.id != p.id and (o.position.distance_to(at) < 0.8 or (o.need == "shelter" and o.spot.distance_to(at) < 0.8))):
+				spots.append(at)
+		spots.sort_custom(func(a, b): return p.position.distance_squared_to(a) < p.position.distance_squared_to(b))
+		for at: Vector2 in spots:
+			var path: PackedVector2Array = find_path.call(p.position, at)
+			if path.is_empty():
+				continue
+			_set_idle(p)
+			p.need = "shelter"
+			p.target = "tree"
+			p.why = "rain"
+			p.spot = at
+			p.path = path
+			p.activity = "walking to shelter"
+			return true
+	return false
 
 ## Nothing pressing. Carry on with the current spell, or pick the next one. Anything above
 ## in _live (a need, bedtime) takes over on the very next minute.
@@ -650,6 +722,11 @@ func _walk(p: Dictionary) -> void:
 		if left >= 0.0:
 			path.remove_at(0)
 	p.path = path
+	if p.need == "shelter":
+		if path.is_empty():
+			p.activity = "sheltering"
+			_record(p, "sheltered", p.target, p.wet, p.wet, "rain")
+		return
 	if p.need == "rest":
 		if _at_home(p) or path.is_empty():
 			_lie_down(p)
@@ -703,6 +780,8 @@ func need_text(p: Dictionary) -> String:
 	var parts: Array[String] = []
 	parts.append("Thirsty" if p.thirst >= 60 else ("A little dry" if p.thirst >= 40 else "Not thirsty"))
 	parts.append("Hungry" if p.hunger >= 60 else ("Peckish" if p.hunger >= 40 else "Well fed"))
+	if p.wet >= 10:
+		parts.append("Soaked" if p.wet >= 70 else ("Wet" if p.wet >= Tuning.WET_SEEK else "Damp"))
 	parts.append("Exhausted" if p.tiredness >= Tuning.EXHAUSTED else ("Tired" if p.tiredness >= 65 else ("A bit tired" if p.tiredness >= Tuning.BED_TIRED else "Rested")))
 	return ", ".join(parts)
 
@@ -718,6 +797,8 @@ func why_text(p: Dictionary) -> String:
 		return "Because they are worn out" if p.why == "exhausted" else "Because it is night and they are tired"
 	if NEEDS.has(p.need):
 		return "Because of " + String(p.need)
+	if p.need == "shelter":
+		return "Because it is raining and they are getting wet"
 	for key in NEEDS:
 		if p[key] >= NEEDS[key].at:
 			var place: String = NEEDS[key].place
@@ -784,7 +865,7 @@ func to_dict() -> Dictionary:
 	for p in people:
 		saved_people.append({"id": p.id, "name": p.name, "birth_day": p.birth_day, "thirst": p.thirst, "hunger": p.hunger,
 			"tiredness": p.tiredness, "slept_from": p.slept_from, "why": p.why, "activity": p.activity, "need": p.need,
-			"target": p.target, "timer": p.timer, "hail_to": p.hail_to, "hail_left": p.hail_left, "x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y,
+			"target": p.target, "timer": p.timer, "hail_to": p.hail_to, "hail_left": p.hail_left, "wet": p.wet, "spot_x": p.spot.x, "spot_z": p.spot.y, "x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y,
 			"path": Array(p.path).map(func(v: Vector2): return [v.x, v.y])})
 		if p.id == possessed:
 			# Neither who was leading them nor a half-finished meal is kept.
@@ -813,6 +894,8 @@ func apply_dict(data: Variant) -> bool:
 			for key in ["birth_day", "thirst", "hunger", "tiredness", "slept_from"]:
 				p[key] = int(entry.get(key, p[key]))
 			p.position = Vector2(entry.x, entry.z)
+			p.wet = clampi(int(entry.get("wet", 0)), 0, 100)
+			p.spot = Vector2(entry.get("spot_x", 0.0), entry.get("spot_z", 0.0))
 			p.home = Vector2(entry.get("home_x", p.home.x), entry.get("home_z", p.home.y))
 			_resume(p, entry)
 	world_id = data.get("world_id", world_id)
@@ -823,7 +906,7 @@ func apply_dict(data: Variant) -> bool:
 	events.clear()
 	next_event = 1
 	for e in data.get("events", []):
-		for key in ["minute", "before", "after"]:
+		for key in ["minute", "before", "after", "cause_event"]:
 			if e.has(key):
 				e[key] = int(e[key])
 		# Events from before they had numbers are numbered in the order they happened.
@@ -874,7 +957,7 @@ func _is_usable(data: Variant) -> bool:
 	if not _records(data.get("people"), ["id", "x", "z"]) or not _records(data.get("sources", []), ["id", "stock", "regrow_at"]):
 		return false
 	for entry in data.people:
-		if not _all_numbers(entry, ["x", "z", "home_x", "home_z", "birth_day", "thirst", "hunger", "tiredness", "slept_from", "timer", "hail_left"]):
+		if not _all_numbers(entry, ["x", "z", "home_x", "home_z", "birth_day", "thirst", "hunger", "tiredness", "slept_from", "timer", "hail_left", "wet", "spot_x", "spot_z"]):
 			return false
 		if entry.get("timer", 0) < 0 or not _all_text(entry, ["activity", "need", "target", "why", "hail_to"]) or not entry.get("path", []) is Array:
 			return false
@@ -893,7 +976,7 @@ func _is_usable(data: Variant) -> bool:
 		# What else an event must hold depends on what it records.
 		if not e.has_all(["other"] if str(e.type) in ["greeted", "acknowledged", "hailed"] else ["before", "after"]):
 			return false
-		if not _all_numbers(e, ["minute", "before", "after", "id"]) or not _all_text(e, ["person", "other", "type", "source", "where"]):
+		if not _all_numbers(e, ["minute", "before", "after", "id", "cause_event"]) or not _all_text(e, ["person", "other", "type", "source", "where"]):
 			return false
 		var id := int(e.get("id", last_id + 1))
 		if id <= last_id or (e.has("id") and e.id != id):
@@ -952,6 +1035,8 @@ func _resume(p: Dictionary, entry: Dictionary) -> void:
 			goal = s.position
 	elif p.activity == "going home":
 		goal = p.home
+	elif p.need == "shelter" and p.activity == "walking to shelter":
+		goal = p.spot
 	elif p.activity.begins_with("walking to the "):
 		var spot := _landmark(p.target)
 		if not spot.is_empty() and spot.going == p.activity:

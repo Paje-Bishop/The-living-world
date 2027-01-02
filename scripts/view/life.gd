@@ -29,6 +29,8 @@ func setup(terrain: WorldTerrain, scenery: Scenery, world_seed: int) -> void:
 	_make_marker()
 	navigation.build(terrain, scenery.tree_positions)
 	state.find_path = navigation.path
+	for t in scenery.tree_positions:
+		state.add_tree(Vector2(t.x, t.z))
 	var spring := _open_spot(terrain, Vector2(-7, -5))
 	var camp := _open_spot(terrain, Vector2(8, 3))
 	state.add_source("spring-1", spring)

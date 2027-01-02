@@ -910,6 +910,149 @@ func _check_wave_on_screen() -> void:
 	life.running = true
 	main.set_mode(main.Mode.WALK)
 
+## One person, needing nothing, a few minutes before the first rain, with a tree to the east.
+func _rainy(tree := true) -> WorldState:
+	var w := _leisure()
+	w.landmarks.clear()
+	if tree:
+		w.add_tree(Vector2(10, 0))
+	w.minute = w.rain_spell(0).x - 1
+	return w
+
+func _check_rain() -> void:
+	var w := _rainy()
+	var spell := w.rain_spell(0)
+	var daytime := true
+	for d in 400:
+		var s := w.rain_spell(d)
+		daytime = daytime and s.x >= d * 1440 + 9 * 60 and s.y <= d * 1440 + 19 * 60 and s.y - s.x >= 60
+	check(daytime and spell == _rainy().rain_spell(0) and spell.x == Tuning.RAIN_FIRST, "one spell of rain a day, by day, the same every time, the first in late morning")
+	var p: Dictionary = w.people[0]
+	_rested_step(w)
+	check(w.is_raining() and p.wet == Tuning.WET_RATE, "in the open you get wet")
+	while p.wet < Tuning.WET_SEEK - Tuning.WET_RATE:
+		_rested_step(w)
+	check(p.need != "shelter", "a little rain is put up with")
+	_rested_step(w)
+	check(p.activity == "walking to shelter" and "raining" in w.why_text(p), "wet enough, they make for a tree and say why")
+	for i in 12:
+		_rested_step(w)
+	var arrived: int = p.wet
+	_rested_step(w)
+	check(p.activity == "sheltering" and w.covered(p.position) and p.wet == arrived - 1, "under the tree they dry while it pours")
+	var kept := w.events.filter(func(e): return e.type == "sheltered")
+	check(kept.size() == 1 and w.recent_lines("a")[0].begins_with("Took shelter under a tree"), "taking shelter is remembered once")
+	while w.is_raining():
+		_rested_step(w)
+	check(p.need == "" and p.activity != "sheltering", "when it stops they get on with things")
+
+	# Thirst comes before staying dry.
+	w = _rainy()
+	w.add_source("s", Vector2(-6, 0))
+	p = w.people[0]
+	for i in 35:
+		_rested_step(w)
+	check(p.activity == "sheltering", "sheltering")
+	p.thirst = 70
+	p.tiredness = 0
+	w.step()
+	check(p.need == "thirst" and p.activity == "walking to water", "thirst takes them out into the rain")
+
+	# Nowhere to go is not a trap.
+	w = _rainy(false)
+	p = w.people[0]
+	_rested_step(w)
+	while w.minute < w.rain_spell(0).y - 1:
+		_rested_step(w)
+	check(p.need != "shelter" and p.wet > Tuning.WET_SEEK, "with no tree they just get wet and carry on")
+	_rested_step(w)
+	var soaked: int = p.wet
+	_rested_step(w)
+	check(p.wet == soaked - 1, "and dry once it stops")
+
+	# Reload part way there, and under the tree.
+	for after in [20, 40]:
+		w = _rainy()
+		for i in after:
+			w.step()
+		var copy := _rainy()
+		var loaded := copy.apply_dict(JSON.parse_string(JSON.stringify(w.to_dict())))
+		for i in 600:
+			w.step()
+			copy.step()
+		check(loaded and _facts(w) == _facts(copy) and w.people[0].wet == copy.people[0].wet and w.people[0].position.distance_to(copy.people[0].position) < 0.01,
+			"a save %d minutes into the rain plays on the same" % after)
+
+	var data := _rainy().to_dict()
+	data.people[0].erase("wet")
+	data.people[0].erase("spot_x")
+	data.people[0].erase("spot_z")
+	check(_rainy().apply_dict(data), "a world saved before rain still loads")
+	data.people[0].wet = "very"
+	check(not _rainy().apply_dict(data), "a damaged wetness is refused")
+
+	# A wave under way is not swallowed by a greeting, and keeps its cause.
+	w = _remembering()
+	w.met.clear()
+	var a: Dictionary = w.people[0]
+	var b: Dictionary = w.people[1]
+	b.tiredness = 0
+	a.hail_to = b.id
+	a.hail_left = Tuning.HAIL_MINUTES
+	w.step()
+	check(a.activity != "greeting" and a.hail_left == Tuning.HAIL_MINUTES - 1, "a wave is finished before anyone stops to greet")
+	w = _remembering()
+	for i in 3:
+		w.step()
+	var waves := _hails(w)
+	check(not waves.is_empty() and waves[0].cause_event == w.knows[waves[0].person][waves[0].other].event and waves[0].cause_event > 0, "a wave records the meeting that caused it")
+
+## The island's own trees, in its first rain.
+func _check_rain_on_island() -> void:
+	var life: Life = main.life
+	var island := life.state
+	var before := island.to_dict()
+	main.set_mode(main.Mode.GOD)
+	life.running = false
+	island.minute = island.rain_spell(0).x - 1
+	var mara: Dictionary = island.people[0]
+	for p in island.people:
+		p.thirst = 0
+		p.hunger = 0
+		p.tiredness = 0
+		p.activity = "idle"
+		p.need = ""
+		p.position = p.home
+		p.path = PackedVector2Array()
+		p.hail_left = 0
+		p.timer = 0
+		p.wet = 0
+	var started := island.minute
+	while island.minute < started + 60 and not island.people.all(func(p): return p.activity == "sheltering"):
+		island.step()
+	check(island.people.all(func(p): return p.activity == "sheltering" and island.covered(p.position)), "in the island's first rain both find a tree (%d minutes)" % (island.minute - started))
+	for v in life.views:
+		v.snap()
+	life.selected = life.views[0]
+	main.god.focus = life.views[0].position
+	main.god.distance = 16.0
+	life.running = true
+	await frames(40)
+	life.running = false
+	check(main.rain.visible and "rain" in main.ui.clock.text and "raining" in main.ui.person_text.text, "rain falls, and the clock and card say so")
+	await shot("25_shelter")
+	island.minute = island.rain_spell(0).y
+	for i in 3:
+		await get_tree().process_frame
+	check(not main.rain.visible, "the rain stops")
+	island.apply_dict(JSON.parse_string(JSON.stringify(before)))
+	for v in life.views:
+		v.snap()
+	life.clear_selection()
+	main.god.distance = 55.0
+	life.running = true
+	main.set_mode(main.Mode.WALK)
+
 func _hails(w: WorldState) -> Array:
 	return w.events.filter(func(e): return e.type == "hailed")
 
@@ -1656,6 +1799,8 @@ func _run() -> void:
 	_check_memories()
 	_check_retire_failures()
 	await _check_wave_on_screen()
+	_check_rain()
+	await _check_rain_on_island()
 	await _check_borrowed_animation()
 	await _check_low_setting()
 	main.settings.quality = 1

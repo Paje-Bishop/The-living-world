@@ -27,6 +27,8 @@ var _note_left := 0.0
 ## The newest meeting already looked at, and how much longer it stays on screen.
 var _seen_event := 0
 var _news_left := 0.0
+var rain: RainView
+var _was_raining := false
 
 func _ready() -> void:
 	# Menus keep working while the world is paused.
@@ -54,6 +56,8 @@ func _ready() -> void:
 	add_child(god)
 	god.setup(terrain)
 	_make_avatar()
+	rain = RainView.new()
+	add_child(rain)
 	life = Life.new()
 	add_child(life)
 	life.setup(terrain, scenery, WORLD_SEED)
@@ -61,6 +65,7 @@ func _ready() -> void:
 		life.saves.path = "user://selftest_world.json"
 	load_world()
 	_seen_event = life.state.next_event - 1
+	_was_raining = life.state.is_raining()
 	for part in [terrain, scenery, player, god, life]:
 		part.process_mode = Node.PROCESS_MODE_PAUSABLE
 	ui = GameUI.new()
@@ -335,6 +340,11 @@ func _show_news(delta: float) -> void:
 			_news_left = 7.0
 			break
 	_seen_event = life.state.next_event - 1
+	var raining := life.state.is_raining()
+	if raining != _was_raining:
+		_was_raining = raining
+		ui.news.text = "It is starting to rain" if raining else "The rain has stopped"
+		_news_left = 7.0
 	ui.news.visible = _news_left > 0.0 and possessed == null and (mode == Mode.WALK or mode == Mode.GOD)
 
 func _process(delta: float) -> void:
@@ -347,6 +357,7 @@ func _process(delta: float) -> void:
 		god.focus = life.selected.position
 		god.pitch = maxf(god.pitch, Tuning.FOLLOW_PITCH)  # look down over the treetops
 	_light_for_time()
+	_show_rain()
 	_show_status()
 	_show_prompt(delta)
 	_show_news(delta)
@@ -368,11 +379,23 @@ func _light_for_time() -> void:
 	sky_material.set_shader_parameter("daylight", daylight)
 	water_material.set_shader_parameter("daylight", daylight)
 
+func _show_rain() -> void:
+	var raining := life.state.is_raining()
+	var above := god.camera.current
+	var wide := clampf(god.distance * 0.5, 14.0, 40.0) if above else 14.0
+	var drops: int = [220, 500, 800][settings.quality]
+	rain.show_rain(raining, god.focus if above else player.position, wide, drops, life.speed() > 0.0 and not life.held)
+	if raining:
+		sun.light_energy *= 0.55
+		environment.fog_light_color = environment.fog_light_color.lerp(Color(0.35, 0.4, 0.45), 0.5)
+
 func _show_status() -> void:
 	var playing := mode == Mode.WALK or mode == Mode.GOD
 	ui.clock.visible = playing
 	var pace := "stopped" if not life.running else "x%d" % int(life.speed())
 	ui.clock.text = "%s   %s" % [life.state.clock_text(), pace]
+	if life.state.is_raining():
+		ui.clock.text += "   rain"
 	if life.saves.blocked != "":
 		ui.clock.text += "   NOT SAVING"
 	if possessed != null:
