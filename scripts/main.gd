@@ -29,6 +29,8 @@ var _seen_event := 0
 var _news_left := 0.0
 var rain: RainView
 var _was_raining := false
+## What you are carrying as someone else, drawn at the lower right of your view.
+var in_hand: MeshInstance3D
 
 func _ready() -> void:
 	# Menus keep working while the world is paused.
@@ -63,6 +65,10 @@ func _ready() -> void:
 	life.setup(terrain, scenery, WORLD_SEED)
 	if testing:
 		life.saves.path = "user://selftest_world.json"
+	in_hand = MeshInstance3D.new()
+	in_hand.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	in_hand.visible = false
+	player.camera.add_child(in_hand)
 	load_world()
 	_seen_event = life.state.next_event - 1
 	_was_raining = life.state.is_raining()
@@ -95,7 +101,7 @@ func _make_inputs() -> void:
 		"look_left": [KEY_LEFT], "look_right": [KEY_RIGHT], "look_up": [KEY_UP], "look_down": [KEY_DOWN],
 		"run": [KEY_SHIFT], "jump": [KEY_SPACE], "switch_view": [KEY_TAB, KEY_G], "pause": [KEY_ESCAPE],
 		"zoom_in": [KEY_E, KEY_EQUAL], "zoom_out": [KEY_Q, KEY_MINUS],
-		"time_stop": [KEY_T], "time_step": [KEY_Y], "time_slower": [KEY_BRACKETLEFT], "time_faster": [KEY_BRACKETRIGHT], "follow": [KEY_F], "next_person": [KEY_N], "next_place": [KEY_B], "possess": [KEY_P], "use": [KEY_E],
+		"time_stop": [KEY_T], "time_step": [KEY_Y], "time_slower": [KEY_BRACKETLEFT], "time_faster": [KEY_BRACKETRIGHT], "follow": [KEY_F], "next_person": [KEY_N], "next_place": [KEY_B], "possess": [KEY_P], "use": [KEY_E], "hands": [KEY_R],
 	}
 	for action in keys:
 		if InputMap.has_action(action):
@@ -273,6 +279,7 @@ func set_mode(next: Mode) -> void:
 	else:
 		player.camera.make_current()
 	avatar.visible = from_above
+	life.from_above = from_above
 	# Haze is lovely on foot but washes the island out from high up.
 	environment.fog_density = 0.0008 if from_above else 0.0035
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if mode == Mode.WALK else Input.MOUSE_MODE_VISIBLE
@@ -291,10 +298,10 @@ func set_mode(next: Mode) -> void:
 			ui.show_only(null)
 			ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  Space jump  ·  Tab God View  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
 			if possessed != null:
-				ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  E drink or eat  ·  P or Tab let go  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
+				ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  E drink or eat  ·  R pick up or put down  ·  P or Tab let go  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
 		Mode.GOD:
 			ui.show_only(null)
-			ui.hint.text = "WASD move  ·  drag or arrows turn  ·  scroll or Q/E zoom  ·  click people, water, food  ·  B places  ·  F follow  ·  T stop time  ·  [ ] speed  ·  Tab return  ·  Esc pause"
+			ui.hint.text = "WASD move  ·  drag or arrows turn  ·  scroll or Q/E zoom  ·  click people and things  ·  B places  ·  F follow  ·  T stop time  ·  [ ] speed  ·  Tab return  ·  Esc pause"
 	ui.crosshair.visible = mode == Mode.WALK
 
 ## Drink or eat, as the person you are walking as.
@@ -303,6 +310,27 @@ func use() -> void:
 		_carry_person()
 		if life.state.begin_use():
 			player.frozen = true
+
+## Pick up what is at your feet, or put down what you carry just ahead of you.
+func hands() -> void:
+	if possessed == null or not life.running:
+		return
+	_carry_person()
+	var ahead := Vector2(player.position.x, player.position.z) + Vector2(-sin(player.yaw), -cos(player.yaw)) * 1.2
+	life.state.use_hands(ahead)
+
+## A long thing is held so it points away to one side, not across your eyes.
+func _show_hands() -> void:
+	var held := {}
+	if possessed != null and mode != Mode.GOD:
+		held = life.state.held_by(possessed.person.id)
+	in_hand.visible = not held.is_empty()
+	if held.is_empty():
+		return
+	in_hand.mesh = life.piece_mesh(held.kind)
+	in_hand.position = Vector3(0.42, -0.46, -0.85)
+	in_hand.rotation = Vector3(0.5, 1.15, 0.15)
+	in_hand.scale = Vector3.ONE * 0.4
 
 ## The line under the crosshair: what you can do here, how far along it is, or how it ended.
 func _show_prompt(delta: float) -> void:
@@ -318,11 +346,16 @@ func _show_prompt(delta: float) -> void:
 			var done := roundi(life.state.use_progress() * 10.0)
 			text = "%s  %s%s" % [doing.capitalize(), "■".repeat(done), "□".repeat(10 - done)]
 		else:
+			var lines: Array[String] = []
 			var offer := life.state.use_offer()
 			if not offer.is_empty():
-				text = offer.text
-				if offer.ok:
-					text = "E  ·  " + text if life.running else text + "  ·  T to start time first"
+				lines.append(("E  ·  " if offer.ok and life.running else "") + offer.text)
+			var hands_do := life.state.hands_offer()
+			if not hands_do.is_empty():
+				lines.append(("R  ·  " if life.running else "") + hands_do.text)
+			if not life.running and (offer.get("ok", false) or not hands_do.is_empty()):
+				lines.append("T to start time first")
+			text = "\n".join(lines)
 			if _note_left > 0.0:
 				text = ui.note + ("\n" + text if text != "" else "")
 	ui.prompt.text = text
@@ -360,6 +393,7 @@ func _process(delta: float) -> void:
 	_show_rain()
 	_show_status()
 	_show_prompt(delta)
+	_show_hands()
 	_show_news(delta)
 	if (mode == Mode.WALK or mode == Mode.GOD) and life.wants_save():
 		save_world()
@@ -455,7 +489,7 @@ func person_at(screen: Vector2) -> PersonView:
 			return v
 	return null
 
-## The spring or bush drawn nearest the clicked point, if any is close. Empty if none.
+## The spring, bush or loose thing drawn nearest the clicked point, if any is close.
 func place_at(screen: Vector2) -> String:
 	var best := ""
 	var nearest := 45.0
@@ -465,6 +499,16 @@ func place_at(screen: Vector2) -> String:
 			var gap := god.camera.unproject_position(point).distance_to(screen)
 			if gap < nearest:
 				best = s.id
+				nearest = gap
+	for thing in life.state.pieces:
+		if thing.holder != "":
+			continue
+		var at: Vector2 = thing.position
+		var point := Vector3(at.x, terrain.height_at(at.x, at.y) + 0.2, at.y)
+		if not god.camera.is_position_behind(point):
+			var gap := god.camera.unproject_position(point).distance_to(screen)
+			if gap < nearest:
+				best = thing.id
 				nearest = gap
 	return best
 
@@ -492,6 +536,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		possess()
 	elif mode == Mode.WALK and possessed != null and event.is_action_pressed("use"):
 		use()
+	elif mode == Mode.WALK and possessed != null and event.is_action_pressed("hands"):
+		hands()
 	elif mode == Mode.WALK and possessed != null and event.is_action_pressed("possess"):
 		let_go()
 	elif mode == Mode.GOD and event.is_action_pressed("follow"):

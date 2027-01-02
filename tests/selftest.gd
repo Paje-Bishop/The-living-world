@@ -1039,7 +1039,7 @@ func _check_rain_on_island() -> void:
 	life.running = true
 	await frames(40)
 	life.running = false
-	check(main.rain.visible and "rain" in main.ui.clock.text and "raining" in main.ui.person_text.text, "rain falls, and the clock and card say so")
+	check(main.rain.visible and "rain" in main.ui.clock.text and "stay dry" in main.ui.person_text.text and life.cover_ring.visible, "rain falls, the clock and card say so, and their tree is ringed")
 	await shot("25_shelter")
 	island.minute = island.rain_spell(0).y
 	for i in 3:
@@ -1050,6 +1050,300 @@ func _check_rain_on_island() -> void:
 		v.snap()
 	life.clear_selection()
 	main.god.distance = 55.0
+	life.running = true
+	main.set_mode(main.Mode.WALK)
+
+## What ChatGPT (Dot) asked of shelter after Build 15.
+func _check_shelter_guards() -> void:
+	# Trees with no way to any of them.
+	var w := _rainy(false)
+	var trunks: Array[Vector2] = []
+	for i in 8:
+		trunks.append(Vector2(8 + i, 4))
+		w.add_tree(trunks[i])
+	var calls := [0]
+	w.find_path = func(from: Vector2, to: Vector2) -> PackedVector2Array:
+		if w.covered(to):
+			calls[0] += 1
+			return PackedVector2Array()
+		return PackedVector2Array([from, to])
+	var p: Dictionary = w.people[0]
+	for i in 60:
+		_rested_step(w)
+	check(w.is_raining() and p.need != "shelter" and calls[0] > 0 and calls[0] <= 48 * 4,
+		"with every tree blocked, they look for cover only now and then (%d route searches in an hour)" % calls[0])
+	w.add_source("s", Vector2(-6, 0))
+	p.thirst = 70
+	w.step()
+	check(p.activity == "walking to water", "and everything else carries on")
+	w.find_path = func(from: Vector2, to: Vector2) -> PackedVector2Array: return PackedVector2Array([from, to])
+	p.thirst = 0
+	p.activity = "idle"
+	p.need = ""
+	p.position = Vector2.ZERO
+	w.add_tree(Vector2(-10, 0))
+	_rested_step(w)
+	check(p.activity == "walking to shelter", "new cover is noticed at once")
+
+	# The cover they chose goes before they get there, and again while they wait.
+	w = _rainy()
+	p = w.people[0]
+	for i in 60:
+		_rested_step(w)
+		if p.activity == "walking to shelter":
+			break
+	w.remove_tree(Vector2(10, 0))
+	for i in 12:
+		_rested_step(w)
+	check(p.need != "shelter" and w.events.filter(func(e): return e.type == "sheltered").is_empty(),
+		"cover that has gone is not walked to or recorded")
+	w.add_tree(Vector2(10, 0))
+	for i in 20:
+		_rested_step(w)
+	check(p.activity == "sheltering" and w.why_text(p) == "Waiting here to stay dry" and "and drying" in w.need_text(p),
+		"under cover the card says they are waiting to stay dry, and drying")
+	var saved := JSON.parse_string(JSON.stringify(w.to_dict())) as Dictionary
+	var bare := _rainy(false)
+	check(bare.apply_dict(saved) and bare.people[0].need == "" and bare.people[0].activity == "idle",
+		"a saved errand to cover that is not there is dropped, and the save still loads")
+	w.remove_tree(Vector2(10, 0))
+	w.step()
+	check(p.activity != "sheltering", "losing the cover ends the wait")
+
+	# Two people, one tree.
+	w = _leisure(2)
+	w.landmarks.clear()
+	w.add_tree(Vector2(10, 0))
+	w.minute = w.rain_spell(0).x - 1
+	for i in 40:
+		_rested_step(w)
+	var a: Dictionary = w.people[0]
+	var b: Dictionary = w.people[1]
+	check(a.activity == "sheltering" and b.activity == "sheltering" and a.position.distance_to(b.position) >= 0.8,
+		"two share one tree without standing in each other")
+
+	# The cause of a wave.
+	w = _remembering()
+	for i in 3:
+		w.step()
+	var data := JSON.parse_string(JSON.stringify(w.to_dict())) as Dictionary
+	var wave := -1
+	for i in data.events.size():
+		if data.events[i].type == "hailed":
+			wave = i
+	var damaged := 0
+	for bad in [data.events[wave].id, -1, 0.5, "one"]:
+		var broken := data.duplicate(true)
+		broken.events[wave].cause_event = bad
+		if not _remembering().apply_dict(broken):
+			damaged += 1
+	var none := data.duplicate(true)
+	none.events[wave].cause_event = 0
+	var back := _remembering()
+	check(wave >= 0 and damaged == 4 and back.apply_dict(none) and not back.events[wave].has("cause_event"),
+		"a wave's cause must be an earlier event; none at all is allowed")
+
+## Two led-or-free people and a branch and a leaf within reach of them.
+func _handy() -> WorldState:
+	var w := _leisure(2)
+	w.add_piece("branch-1", "branch", Vector2(1, 0))
+	w.add_piece("leaf-1", "leaf", Vector2(-1.5, 0))
+	return w
+
+func _check_pieces() -> void:
+	var w := _handy()
+	var a: Dictionary = w.people[0]
+	var b: Dictionary = w.people[1]
+	check(w.hands_offer().is_empty() and not w.use_hands(Vector2.ZERO), "nobody led, nothing to pick up")
+	w.possess("a")
+	check(w.hands_offer().piece == "branch-1" and w.use_hands(Vector2.ZERO) and w.held_by("a").id == "branch-1",
+		"the nearest thing is picked up")
+	check(not w.pick_up(b, "branch-1") and not w.pick_up(a, "leaf-1") and w.hands_offer().verb == "put down",
+		"one thing, one owner, and one thing at a time")
+	check(w.recent_lines("a")[0].begins_with("Picked up a fallen branch"), "picking up is remembered")
+	check(w.use_hands(Vector2(0, 1.2)) and w.held_by("a").is_empty() and w.piece("branch-1").position == Vector2(0, 1.2) and w.piece("branch-1").by == "a",
+		"it is put down where they are facing")
+	w.use_hands(Vector2.ZERO)
+	var carried := w.held_by("a")
+	check(w.put_down(a, Vector2(40, 0)) and carried.position == a.position, "never beyond reach: then at their feet")
+	w.use_hands(Vector2.ZERO)
+	var straight: Callable = w.find_path
+	w.find_path = func(_from: Vector2, _to: Vector2) -> PackedVector2Array: return PackedVector2Array()
+	check(not w.use_hands(Vector2(1, 0)) and not w.held_by("a").is_empty() and w.use_note != "",
+		"with nowhere to lay it, they keep hold of it")
+	w.find_path = straight
+
+	# Saving while carrying.
+	carried = w.held_by("a")
+	var data := JSON.parse_string(JSON.stringify(w.to_dict())) as Dictionary
+	var back := _handy()
+	check(back.apply_dict(data) and back.held_by("a").id == carried.id and back.pieces.size() == 2, "a save keeps who is carrying what, once each")
+	var bare := _leisure(2)
+	check(bare.apply_dict(data) and bare.pieces.size() == 2, "nothing saved is dropped by a world that did not place it")
+	var older := data.duplicate(true)
+	older.erase("pieces")
+	back = _handy()
+	check(back.apply_dict(older) and back.pieces.size() == 2 and back.piece("branch-1").holder == "", "a world saved before loose things still loads")
+	var refused := 0
+	for spoil in [["holder", "nobody"], ["x", "far"], ["kind", 3]]:
+		var broken := data.duplicate(true)
+		broken.pieces[0][spoil[0]] = spoil[1]
+		if not _handy().apply_dict(broken):
+			refused += 1
+	var twice := data.duplicate(true)
+	twice.pieces[0].holder = "a"
+	twice.pieces[1].holder = "a"
+	var same := data.duplicate(true)
+	same.pieces[1].id = same.pieces[0].id
+	check(refused == 3 and not _handy().apply_dict(twice) and not _handy().apply_dict(same), "damaged records of things are refused")
+
+	# Hands are needed to drink, eat and sleep.
+	w.add_source("w", Vector2(1, 0))
+	a.thirst = 70
+	check(w.begin_use() and w.held_by("a").is_empty() and w.using() == "drinking", "they put it down to drink")
+	w.advance(5)
+	w.use_hands(Vector2.ZERO)
+	w.release()
+	check(not w.held_by("a").is_empty(), "let go, they go on carrying it")
+	a.thirst = 70
+	for i in 20:
+		w.step()
+		if a.activity == "drinking":
+			break
+	check(a.activity == "drinking" and w.held_by("a").is_empty(), "on their own too, they put it down to drink")
+	for i in 5:
+		w.step()
+	w.possess("a")
+	a.position = w.piece("branch-1").position
+	w.use_hands(Vector2.ZERO)
+	w.release()
+	a.tiredness = 95
+	for i in 40:
+		w.step()
+		if a.activity == "sleeping":
+			break
+	var last := w.events.filter(func(e): return e.type == "put_down")
+	check(a.activity == "sleeping" and w.held_by("a").is_empty() and last[-1].cause == "hands needed" and w.pieces.size() == 2,
+		"and to lie down to sleep")
+
+	# The first save over a world without loose things keeps a copy of it.
+	var saves := SaveGame.new()
+	saves.path = "user://selftest_pieces.json"
+	for suffix in ["", ".bak", ".before-16"]:
+		DirAccess.remove_absolute(saves.path + suffix)
+	saves.write(older)
+	saves.write(data)
+	check(not "pieces" in FileAccess.get_file_as_string(saves.path + ".before-16"), "the world from before loose things is kept once")
+	for suffix in ["", ".bak", ".before-16"]:
+		DirAccess.remove_absolute(saves.path + suffix)
+
+## The real things on the real island, picked up with the real key.
+func _check_pieces_on_island() -> void:
+	var life: Life = main.life
+	var island := life.state
+	var before := island.to_dict()
+	var kinds := island.pieces.map(func(t): return t.kind)
+	var mara: Dictionary = island.people[0]
+	check(island.pieces.size() == 11 and kinds.count("branch") == 4 and kinds.count("leaf") == 4 and kinds.count("bark") == 3
+		and island.pieces.all(func(t): return not life.navigation.path(mara.home, t.position).is_empty()),
+		"the island has branches, leaves and bark, all within walking reach")
+	main.set_mode(main.Mode.GOD)
+	life.running = false
+	island.minute = (island.day() + 1) * 1440 + 13 * 60
+	island.minute += 0 if not island.is_raining() else 240
+	for p in island.people:
+		p.thirst = 0
+		p.hunger = 0
+		p.tiredness = 0
+		p.activity = "idle"
+		p.need = ""
+		p.target = ""
+		p.path = PackedVector2Array()
+		p.hail_left = 0
+		p.timer = 0
+		p.wet = 0
+	var branch := island.piece("branch-1")
+	var beside := Vector2.INF
+	for i in 16:
+		var at: Vector2 = branch.position + Vector2.from_angle(TAU * i / 16.0) * 1.3
+		if island._open_between(at, branch.position) and island._open_between(at, at):
+			beside = at
+			break
+	mara.position = beside
+	life.views[0].snap()
+	life.selected = life.views[0]
+	await tap(KEY_P)
+	var to: Vector2 = branch.position - beside
+	main.player.yaw = atan2(-to.x, -to.y)
+	main.player.pitch = -0.6
+	main.player._apply_look()
+	await frames(20)
+	await get_tree().process_frame
+	check("Pick up the" in main.ui.prompt.text and "T to start time" in main.ui.prompt.text, "with time stopped, the prompt says how to start it")
+	await tap(KEY_R)
+	check(island.held_by("person-1").is_empty(), "and nothing is picked up")
+	life.running = true
+	await shot("26_in_reach")
+	await tap(KEY_R)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var held := island.held_by("person-1")
+	check(not held.is_empty() and main.in_hand.visible and "Put down the" in main.ui.prompt.text
+		and not life.piece_nodes[held.id].visible, "R picks it up, and you see it in your hand")
+	main.player.pitch = -0.15
+	main.player._apply_look()
+	await frames(10)
+	await shot("27_in_hand")
+	await tap(KEY_P)
+	life.running = false
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(main.mode == main.Mode.GOD and island.held_by("person-1").get("id") == held.get("id")
+		and "Carrying a" in main.ui.person_text.text and not main.in_hand.visible, "let go, she keeps it and her card says so")
+	main.god.focus = life.views[0].position
+	main.god.distance = 10.0
+	main.god.pitch = 0.75
+	await frames(20)
+	await shot("28_carrying")
+	await tap(KEY_P)
+	life.running = true
+	await tap(KEY_R)
+	await get_tree().process_frame
+	check(island.held_by("person-1").is_empty() and held.position.distance_to(mara.position) <= WorldState.REACH and life.piece_nodes[held.id].visible,
+		"R puts it down again")
+	await tap(KEY_P)
+	life.running = false
+	life.clear_selection()
+	var leaf := island.piece("leaf-1")
+	main.god.focus = life._piece_position(leaf)
+	main.god.distance = 12.0
+	main.god.pitch = 1.1
+	await frames(10)
+	var on_screen: Vector2 = main.god.camera.unproject_position(life._piece_position(leaf) + Vector3(0, 0.2, 0))
+	main.select_at(on_screen)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(life.selected_place == "leaf-1" and "Broad leaf" in main.ui.person_text.text and "Nobody has moved it" in main.ui.person_text.text
+		and life.marker.visible, "clicking a thing says what it is and who has handled it")
+	await shot("29_thing")
+	life.clear_selection()
+	main.god.focus = Vector3(mara.home.x, 0, mara.home.y)
+	main.god.distance = 22.0
+	main.god.pitch = 1.0
+	await frames(10)
+	await shot("30_camp_things")
+	var stood: Vector2 = mara.position
+	mara.position = WorldTerrain.LAKE
+	island.pick_up(mara, "leaf-1")
+	leaf.holder = "person-1"
+	check(not island.put_down(mara, WorldTerrain.LAKE) and leaf.holder == "person-1", "nothing is let go in the lake")
+	mara.position = stood
+	island.apply_dict(JSON.parse_string(JSON.stringify(before)))
+	for v in life.views:
+		v.snap()
+	life.clear_selection()
+	main.god.distance = 55.0
+	main.god.pitch = 0.85
 	life.running = true
 	main.set_mode(main.Mode.WALK)
 
@@ -1801,6 +2095,9 @@ func _run() -> void:
 	await _check_wave_on_screen()
 	_check_rain()
 	await _check_rain_on_island()
+	_check_shelter_guards()
+	_check_pieces()
+	await _check_pieces_on_island()
 	await _check_borrowed_animation()
 	await _check_low_setting()
 	main.settings.quality = 1

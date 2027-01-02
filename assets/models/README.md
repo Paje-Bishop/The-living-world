@@ -14,6 +14,9 @@ No code changes. `.glb`, `.gltf` or `.tscn` all work.
 | `flower` | one flower | 0.35 m |
 | `spring` | drinking spring | 0.3 m |
 | `berries` | berry bush | 1 m |
+| `branch` | a loose branch, lying along X, centred | 2 m long |
+| `leaf` | one broad leaf, centred | 1.3 m long |
+| `bark` | a slab of bark, lying flat, centred | 1.5 m long |
 | `person` | a person (may include `idle`, `walk`, `drink`, `eat` animations) | 1.8 m |
 
 Models should be Y-up, in metres, with the origin where they touch the ground.

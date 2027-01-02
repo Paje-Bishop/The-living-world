@@ -11,7 +11,7 @@ Download `TheLivingWorld-mac.zip` from the latest release, unzip it, right-click
 | Move | WASD (Shift faster) | WASD |
 | Look | mouse or arrows | drag or arrows |
 | Zoom | | scroll, pinch or Q/E |
-| Other | Space jump (as yourself), E drink or eat (as someone) | |
+| Other | Space jump (as yourself); E drink or eat, R pick up or put down (as someone) | |
 
 Tab (or G) switches view. Esc pauses.
 
@@ -21,7 +21,9 @@ People with nothing pressing stop to greet each other, and later wave to someone
 
 To walk as someone, open their card and press P or click Possess. P or Tab lets go, and they carry on from where you left them. They get hungry and thirsty while you lead them: stand at the spring or the berry bush and press E to drink or eat. It takes as long as it does for anyone, you stand still until it is done, and P or Tab drops it unfinished. Someone who is eating, drinking or asleep cannot be taken over until they finish.
 
-It rains once a day, by day. People caught out get wet, and with nothing pressing they walk to a nearby tree and wait it out; thirst and hunger still come first. Getting wet does them no harm yet.
+It rains once a day, by day. People caught out get wet, and with nothing pressing they walk to a nearby tree and wait it out; thirst and hunger still come first. Getting wet does them no harm yet. Select someone under a tree to see them through the leaves.
+
+Fallen branches, broad leaves and slabs of bark lie near camp. Walking as someone, press R to pick one up or put it down. They carry one at a time, keep it when you let go, and set it down to drink, eat or sleep. Click one in God View to see what it is and who handled it last. Nothing can be built with them yet.
 
 People walk home and sleep at night. With nothing pressing they sit, look around, or walk to the water's edge or the trees.
 

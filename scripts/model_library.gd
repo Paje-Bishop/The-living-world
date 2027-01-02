@@ -86,6 +86,9 @@ func _builtin(id: String) -> Mesh:
 		"flower": return _flower()
 		"spring": return _spring()
 		"berries": return _berries()
+		"branch": return _branch()
+		"leaf": return _leaf()
+		"bark": return _slab()
 	push_warning("Unknown model " + id)
 	return BoxMesh.new()
 
@@ -289,6 +292,70 @@ func _berries() -> ArrayMesh:
 	mat.albedo_color = Color(0.75, 0.05, 0.12)
 	mat.roughness = 0.35
 	mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
+	return mesh
+
+## Loose things, lying along X with their middle at the origin so a hand can hold them.
+func _branch() -> ArrayMesh:
+	var st := _start()
+	var bend := Vector3(0.1, 0.13, 0.05)
+	_limb(st, Vector3(-1.0, 0.08, 0), bend, 0.085, 0.07, 7)
+	_limb(st, bend, Vector3(1.0, 0.09, -0.06), 0.07, 0.04, 7)
+	_limb(st, Vector3(-0.35, 0.11, 0), Vector3(-0.05, 0.22, 0.42), 0.04, 0.012, 5)
+	_limb(st, Vector3(0.45, 0.11, -0.02), Vector3(0.78, 0.2, -0.34), 0.035, 0.01, 5)
+	var mesh := st.commit()
+	mesh.surface_set_material(0, _bark(Color(1.5, 1.22, 0.95)))
+	return mesh
+
+## One big leaf, its edges curled up so it is not lost in the grass.
+func _leaf() -> ArrayMesh:
+	var st := _start()
+	var middle := Vector3(0, 0.07, 0)
+	var edge := []
+	for i in 16:
+		var a := TAU * i / 16.0
+		# Wider near the stalk, drawn to a point at the tip.
+		var wide := 0.4 * (1.0 - 0.25 * cos(a))
+		edge.append(Vector3(cos(a) * (0.66 if i == 0 else 0.55), 0.15 + 0.09 * absf(sin(a)), sin(a) * wide))
+	var rib := Color(0.66, 0.74, 0.28)
+	var green := Color(0.36, 0.62, 0.16)
+	for i in 16:
+		for corner in [[middle, rib], [edge[(i + 1) % 16], green], [edge[i], green]]:
+			_vertex(st, corner[0], Vector3.UP, Vector2.ZERO, corner[1])
+	_limb(st, Vector3(-0.85, 0.06, 0), Vector3(-0.38, 0.13, 0), 0.025, 0.018, 5)
+	var mesh := st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.roughness = 0.8
+	mesh.surface_set_material(0, mat)
+	return mesh
+
+## A curved piece off a trunk, pale inside.
+func _slab() -> ArrayMesh:
+	var outer := _start()
+	var inner := _start()
+	var strips := 6
+	for i in strips:
+		var q := []
+		for k in [i, i + 1]:
+			var across := float(k) / strips - 0.5
+			var y := 0.2 - across * across * 0.6
+			var z := across * 0.75
+			q.append([Vector3(-0.72 - across * 0.12, y, z), Vector3(0.72 + across * 0.07, y, z), float(k) / strips])
+		var faces := [[outer, 0.0], [inner, -0.06]]
+		for face in faces:
+			var down := Vector3(0, face[1], 0)
+			var corners := [[q[0][0], Vector2(q[0][2], 0)], [q[1][0], Vector2(q[1][2], 0)], [q[1][1], Vector2(q[1][2], 0.8)], [q[0][1], Vector2(q[0][2], 0.8)]]
+			for c in [0, 2, 1, 0, 3, 2]:
+				_vertex(face[0], corners[c][0] + down, Vector3.UP, corners[c][1])
+	var mesh := outer.commit()
+	inner.commit(mesh)
+	var rough := _bark(Color(0.9, 0.76, 0.66))
+	rough.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var pale := _bark(Color(2.0, 1.6, 1.05))
+	pale.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, rough)
+	mesh.surface_set_material(1, pale)
 	return mesh
 
 func _flower() -> ArrayMesh:

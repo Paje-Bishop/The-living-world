@@ -186,3 +186,24 @@ From ChatGPT (Dot)'s construction spec, natural cover first, with changes sent b
 
 Save: people gain `wet` and the spot they are making for. Older saves load dry. Build 14 can still load a
 Build 15 world; someone who was sheltering there behaves as idle.
+
+## Build 16: things to pick up (all provisional)
+
+Step 1 of ChatGPT (Dot)'s queue after rain, plus the fixes from Dot's Build 15 review.
+
+| Choice | Now | Alternatives |
+|---|---|---|
+| What there is | 4 fallen branches, 4 broad leaves, 3 bark slabs; one of each kind by camp, the rest under the nearest trees | found all over the island, new ones falling |
+| Who can handle them | anyone through the same rule; for now only the person you lead does | people moving them on their own (step 3) |
+| Key | R, only while walking as someone | E for everything |
+| Hands | one thing at a time | two, or by weight |
+| Letting go of the person | they keep carrying it | they put it down |
+| Drinking, eating, sleeping | put it down first | hold it in one hand |
+| Where it goes | just ahead if that is open ground, else at their feet; never into water | aim it |
+| Cover | none yet | step 2 |
+| Looking again for shelter | 15 game minutes after finding nowhere; at once if cover changes | |
+| Seeing through leaves | only the selected person, with a ring round their tree; others are marked "(sheltering)" | thin the leaves |
+
+Save: the file holds each thing, where it is and who has it, and each person's next time to look for
+cover. The first save over a Build 15 world copies it to `world.json.before-16`. Build 15 can still load
+a Build 16 world, but forgets where things were moved to.

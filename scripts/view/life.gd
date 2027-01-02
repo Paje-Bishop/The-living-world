@@ -15,6 +15,13 @@ var selected: PersonView
 ## The spring or bush being looked at, by id. Empty when none. Never set together with a person.
 var selected_place := ""
 var marker: MeshInstance3D
+## A faint ring round the cover of whoever is selected.
+var cover_ring: MeshInstance3D
+## True while the world is being seen from above.
+var from_above := false
+## The loose things, drawn where they lie, by id.
+var piece_nodes := {}
+var _library: ModelLibrary
 var _terrain: WorldTerrain
 ## Food bushes that can be drawn picked bare, by source id.
 var bushes := {}
@@ -26,6 +33,7 @@ var refused := ""
 
 func setup(terrain: WorldTerrain, scenery: Scenery, world_seed: int) -> void:
 	_terrain = terrain
+	_library = scenery.library
 	_make_marker()
 	navigation.build(terrain, scenery.tree_positions)
 	state.find_path = navigation.path
@@ -40,6 +48,7 @@ func setup(terrain: WorldTerrain, scenery: Scenery, world_seed: int) -> void:
 	state.add_person("person-2", "Ivo", -11415, _open_spot(terrain, Vector2(-9, 7)), 20, 57, 30)
 	state.add_source("berries-1", berries, "food")
 	_add_landmarks(terrain, scenery, camp)
+	_add_pieces(terrain, scenery, camp)
 	state.seed_value = world_seed
 	state.world_id = "%x-%08x" % [int(Time.get_unix_time_from_system()), randi()]
 	var mesh := MeshInstance3D.new()
@@ -57,6 +66,8 @@ func setup(terrain: WorldTerrain, scenery: Scenery, world_seed: int) -> void:
 		var view := PersonView.new()
 		add_child(view)
 		view.setup(p, terrain, scenery.library)
+		# Names sit a line apart, so two people in one spot can both be read.
+		view.label.offset = Vector2(0, 40 * views.size())
 		views.append(view)
 
 ## Two places to walk to from camp: the water's edge and the nearest trees.
@@ -80,6 +91,74 @@ func _add_landmarks(terrain: WorldTerrain, scenery: Scenery, camp: Vector2) -> v
 		var edge := _open_spot(terrain, nearest.move_toward(camp, 3.0))
 		if not navigation.path(camp, edge).is_empty():
 			state.add_landmark("trees", edge, "walking to the trees", "looking at the trees")
+
+## Things to pick up: one of each kind near camp and the rest under the closest trees, in
+## the same places every time.
+func _add_pieces(terrain: WorldTerrain, scenery: Scenery, camp: Vector2) -> void:
+	var trunks: Array = scenery.tree_positions.map(func(t): return Vector2(t.x, t.z))
+	trunks.sort_custom(func(a, b): return camp.distance_squared_to(a) < camp.distance_squared_to(b))
+	var counts := {}
+	var order := ["branch", "leaf", "bark", "branch", "leaf", "bark", "branch", "leaf", "bark", "branch", "leaf"]
+	for n in order.size():
+		var kind: String = order[n]
+		counts[kind] = counts.get(kind, 0) + 1
+		var anchor: Vector2 = camp if n < 3 else trunks[(n - 3) % 4]
+		var at := _loose_spot(terrain, anchor, camp, n)
+		if at != Vector2.INF:
+			state.add_piece("%s-%d" % [kind, counts[kind]], kind, at)
+
+## Open, fairly flat ground a few metres from "anchor" that can be walked to from camp,
+## clear of other loose things and of the spring and bush. INF if there is none.
+func _loose_spot(terrain: WorldTerrain, anchor: Vector2, camp: Vector2, n: int) -> Vector2:
+	for attempt in 64:
+		var at := anchor + Vector2.from_angle(n * 2.4 + attempt * 0.9) * (2.2 + (attempt % 5) * 0.6)
+		var cell := Vector2i(at.round())
+		if navigation.grid.is_point_solid(cell) or terrain.steepness_at(at.x, at.y) > 0.3 or terrain.height_at(at.x, at.y) < 0.35:
+			continue
+		if state.pieces.any(func(o): return o.position.distance_to(at) < 1.6):
+			continue
+		if state.sources.any(func(s): return s.position.distance_to(at) < 2.5):
+			continue
+		if not navigation.path(camp, at).is_empty():
+			return at
+	return Vector2.INF
+
+## The mesh for one kind of loose thing.
+func piece_mesh(kind: String) -> Mesh:
+	return _library.mesh(kind)
+
+func _piece_position(thing: Dictionary) -> Vector3:
+	var at: Vector2 = thing.position
+	if thing.holder != "":
+		at = state._person(thing.holder).get("position", at)
+	return Vector3(at.x, _terrain.height_at(at.x, at.y), at.y)
+
+## Loose things lie where the world says; carried ones are drawn by whoever has them.
+func _show_pieces() -> void:
+	for thing in state.pieces:
+		if not piece_nodes.has(thing.id):
+			var made := MeshInstance3D.new()
+			made.mesh = piece_mesh(thing.kind)
+			made.rotation.y = fposmod(hash(thing.id), TAU)
+			add_child(made)
+			piece_nodes[thing.id] = made
+		var node: MeshInstance3D = piece_nodes[thing.id]
+		node.visible = thing.holder == ""
+		node.position = _piece_position(thing)
+	for v in views:
+		var held := state.held_by(v.person.id)
+		v.hold(held.get("kind", ""), null if held.is_empty() else piece_mesh(held.kind))
+
+## What the selected person is standing under, or heading to stand under.
+func _show_cover_ring() -> void:
+	cover_ring.visible = false
+	if selected == null or not from_above or selected.person.need != "shelter":
+		return
+	for tree in state.trees:
+		if tree.distance_to(selected.person.spot) <= Tuning.CANOPY:
+			cover_ring.position = Vector3(tree.x, _terrain.height_at(tree.x, tree.y) + 0.15, tree.y)
+			cover_ring.visible = true
+			return
 
 func _without_last_surface(full: Mesh) -> ArrayMesh:
 	var bare := ArrayMesh.new()
@@ -138,7 +217,12 @@ func _process(delta: float) -> void:
 	state.advance(delta * pace * Tuning.MINUTES_PER_SECOND)
 	_since_save += delta
 	_show_stock()
+	_show_pieces()
+	_show_cover_ring()
+	if state.piece(selected_place) != {}:
+		marker.position = _piece_position(state.piece(selected_place)) + Vector3(0, 0.25, 0)
 	for v in views:
+		v.picked = from_above and v == selected
 		v.other = null
 		var facing: String = v.person.hail_to if v.person.hail_left > 0 else v.person.target
 		for o in views:
@@ -159,6 +243,19 @@ func _make_marker() -> void:
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	marker.visible = false
 	add_child(marker)
+	var wide := TorusMesh.new()
+	wide.inner_radius = Tuning.CANOPY - 0.08
+	wide.outer_radius = Tuning.CANOPY
+	var faint: StandardMaterial3D = mat.duplicate()
+	faint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	faint.albedo_color.a = 0.45
+	faint.no_depth_test = true
+	cover_ring = MeshInstance3D.new()
+	cover_ring.mesh = wide
+	cover_ring.material_override = faint
+	cover_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cover_ring.visible = false
+	add_child(cover_ring)
 
 func place_position(source: Dictionary) -> Vector3:
 	var at: Vector2 = source.position
@@ -169,10 +266,16 @@ func select_place(id: String) -> void:
 	selected = null
 	following = false
 	selected_place = ""
+	marker.scale = Vector3.ONE
 	for s in state.sources:
 		if s.id == id:
 			selected_place = id
 			marker.position = place_position(s) + Vector3(0, 0.25, 0)
+	var thing := state.piece(id)
+	if not thing.is_empty():
+		selected_place = id
+		marker.scale = Vector3.ONE * 0.6
+		marker.position = _piece_position(thing) + Vector3(0, 0.25, 0)
 
 ## The next spring or bush, as a position to look at. Null when there are none.
 func next_place() -> Variant:
@@ -209,10 +312,14 @@ func describe(v: PersonView) -> String:
 	if why != "":
 		lines.append(why)
 	lines.append(state.need_text(p))
+	var held := state.held_by(p.id)
+	if not held.is_empty():
+		lines.append("Carrying a " + state.piece_name(held.kind))
 	lines.append_array(state.recent_lines(p.id))
 	lines.append("N  next person   Esc  close")
 	return "\n".join(lines)
 
-## What a spring or bush is, who wants it and who used it last.
+## What a spring or bush is, who wants it and who used it last; or what a loose thing is.
 func describe_place(id: String) -> String:
-	return "\n".join(state.place_lines(id) + ["B  next place   Esc  close"])
+	var keys := "B  next place   Esc  close" if state.piece(id).is_empty() else "Esc  close"
+	return "\n".join(state.place_lines(id) + [keys])

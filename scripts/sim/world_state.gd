@@ -20,6 +20,11 @@ var events: Array[Dictionary] = []
 var landmarks: Array[Dictionary] = []
 ## Trunks, whose branches keep the rain off. Part of the island, so not saved.
 var trees: Array[Vector2] = []
+## Loose things that can be picked up, each one thing with its own id:
+## {"id", "kind", "position", "holder", "by", "moved"}. "holder" is who has it, or empty;
+## "by" and "moved" are who last handled it and when. What someone carries is read from
+## here and nowhere else, so nothing can be in two places.
+var pieces: Array[Dictionary] = []
 ## Which world this is and what it grew from. A save from before these keeps the ones given
 ## at setup. Every event gets the next number, which is never used again.
 var world_id := ""
@@ -56,7 +61,7 @@ func age(person: Dictionary) -> int:
 
 func add_person(id: String, person_name: String, birth_day: int, position: Vector2, thirst: int, hunger := 0, tiredness := 0) -> Dictionary:
 	var p := {"id": id, "name": person_name, "birth_day": birth_day, "position": position, "thirst": thirst,
-		"hunger": hunger, "tiredness": tiredness, "slept_from": 0, "why": "", "activity": "idle", "need": "", "target": "", "path": PackedVector2Array(), "wet": 0, "spot": Vector2.ZERO, "timer": 0, "home": position, "hail_to": "", "hail_left": 0}
+		"hunger": hunger, "tiredness": tiredness, "slept_from": 0, "why": "", "activity": "idle", "need": "", "target": "", "path": PackedVector2Array(), "wet": 0, "spot": Vector2.ZERO, "timer": 0, "home": position, "hail_to": "", "hail_left": 0, "retry_at": 0}
 	people.append(p)
 	return p
 
@@ -73,6 +78,106 @@ func add_landmark(id: String, position: Vector2, going: String, doing: String) -
 
 func add_tree(at: Vector2) -> void:
 	trees.append(at)
+	cover_changed()
+
+func remove_tree(at: Vector2) -> void:
+	trees.erase(at)
+	cover_changed()
+
+## Somewhere dry appeared or went, so a search that found nothing is worth making again.
+func cover_changed() -> void:
+	for p in people:
+		p.retry_at = 0
+
+func add_piece(id: String, kind: String, position: Vector2) -> Dictionary:
+	var made := {"id": id, "kind": kind, "position": position, "holder": "", "by": "", "moved": 0}
+	pieces.append(made)
+	return made
+
+func piece(id: String) -> Dictionary:
+	for thing in pieces:
+		if thing.id == id:
+			return thing
+	return {}
+
+## What this person is carrying. Empty if their hands are free.
+func held_by(id: String) -> Dictionary:
+	for thing in pieces:
+		if thing.holder == id:
+			return thing
+	return {}
+
+static func piece_name(kind: String) -> String:
+	return Tuning.PIECES[kind].name if Tuning.PIECES.has(kind) else "something"
+
+## One hand, one thing, and it must be free and within reach. The same for anyone.
+func pick_up(p: Dictionary, id: String) -> bool:
+	var thing := piece(id)
+	if thing.is_empty() or thing.holder != "" or not held_by(p.id).is_empty():
+		return false
+	if p.position.distance_to(thing.position) > REACH or not _open_between(p.position, thing.position):
+		return false
+	thing.holder = p.id
+	_handled(p, thing, "picked_up", "by hand")
+	return true
+
+## Laid at "at" if that is in reach and open ground, otherwise at their feet. Nothing is
+## ever let go where nobody could get it back, such as in the water.
+func put_down(p: Dictionary, at: Vector2, cause := "by hand") -> bool:
+	var thing := held_by(p.id)
+	if thing.is_empty():
+		return false
+	if p.position.distance_to(at) > REACH or not _open_between(p.position, at):
+		at = p.position
+		if not _open_between(at, at):
+			return false
+	thing.holder = ""
+	thing.position = at
+	_handled(p, thing, "put_down", cause)
+	return true
+
+func _handled(p: Dictionary, thing: Dictionary, type: String, cause: String) -> void:
+	thing.by = p.id
+	thing.moved = minute
+	_record(p, type, thing.id, 0, 0, cause, {"kind": thing.kind, "where": _where(p.position)})
+
+## Drinking, eating and lying down to sleep take both hands.
+func _free_hands(p: Dictionary) -> void:
+	put_down(p, p.position, "hands needed")
+
+## What the person being led could do with their hands here: {piece, verb, text}. Empty
+## when there is nothing to do, or they are busy.
+func hands_offer() -> Dictionary:
+	var p := _led()
+	if p.is_empty() or using() != "":
+		return {}
+	var held := held_by(p.id)
+	if not held.is_empty():
+		return {"piece": held.id, "verb": "put down", "text": "Put down the " + piece_name(held.kind)}
+	var best := {}
+	var best_gap := INF
+	for thing in pieces:
+		var gap: float = p.position.distance_to(thing.position)
+		if thing.holder != "" or gap > REACH or gap > best_gap or (gap == best_gap and thing.id > best.id):
+			continue
+		if _open_between(p.position, thing.position):
+			best = thing
+			best_gap = gap
+	if best.is_empty():
+		return {}
+	return {"piece": best.id, "verb": "pick up", "text": "Pick up the " + piece_name(best.kind)}
+
+## The person being led picks up, or puts down at "ahead".
+func use_hands(ahead: Vector2) -> bool:
+	var offer := hands_offer()
+	if offer.is_empty():
+		return false
+	if offer.verb == "pick up":
+		return pick_up(_led(), offer.piece)
+	if put_down(_led(), ahead):
+		return true
+	use_note = "Not here: it would be lost"
+	return false
 
 ## The one rain spell of a day, as the minute it starts and the minute it stops. It comes
 ## only from the world and the day, so nothing about it needs saving.
@@ -282,8 +387,9 @@ func _record_meeting(type: String, p: Dictionary, other: Dictionary) -> void:
 	var event := {"minute": minute, "person": p.id, "other": other.id, "type": type, "source": "",
 		"where": _where(p.position), "x": snappedf(p.position.x, 0.01), "z": snappedf(p.position.y, 0.01)}
 	# A wave keeps the number of the meeting that caused it, even once that is forgotten.
-	if type == "hailed":
-		event.cause_event = knows.get(p.id, {}).get(other.id, {}).get("event", 0)
+	var cause: int = knows.get(p.id, {}).get(other.id, {}).get("event", 0)
+	if type == "hailed" and cause > 0:
+		event.cause_event = cause
 	_add_event(event)
 	_remember_meeting(event)
 	# A nod to someone who goes on is seen, like a wave.
@@ -310,6 +416,11 @@ func event_text(e: Dictionary, viewer := "") -> String:
 			if viewer == e.person:
 				return "Waved to %s%s" % [_name_of(e.get("other", "")), where]
 			return "%s waved to %s%s" % [_name_of(e.person), _name_of(e.get("other", "")), where]
+		"picked_up", "put_down":
+			var did := ("picked up a " if e.type == "picked_up" else "put down a ") + piece_name(e.get("kind", "")) + where
+			if viewer == e.person:
+				return did.left(1).to_upper() + did.substr(1)
+			return "%s %s" % [_name_of(e.person), did]
 		"sheltered":
 			if viewer == e.person:
 				return "Took shelter under a tree"
@@ -418,6 +529,7 @@ func begin_use() -> bool:
 	p.activity = need.doing
 	p.timer = need.minutes
 	use_note = ""
+	_free_hands(p)
 	return true
 
 ## "drinking" or "eating" while the person being led is at it, otherwise empty.
@@ -478,7 +590,8 @@ func _live(p: Dictionary) -> void:
 	if p.id == possessed:
 		_use_by_hand(p)
 		return
-	if p.need == "shelter" and not is_raining():
+	# The rain is over, or the cover they chose has gone.
+	if p.need == "shelter" and (not is_raining() or not covered(p.spot)):
 		_set_idle(p)
 	# A need, bedtime or sleep comes before waving.
 	if p.hail_left > 0 and not _can_meet(p):
@@ -506,7 +619,7 @@ func _live(p: Dictionary) -> void:
 		elif p.need == "shelter":
 			if p.activity == "walking to shelter":
 				_walk(p)
-		elif p.wet >= Tuning.WET_SEEK and is_raining() and _seek_shelter(p):
+		elif p.wet >= Tuning.WET_SEEK and is_raining() and minute >= p.retry_at and _seek_shelter(p):
 			pass
 		elif p.activity == "greeting" and unmet == "":
 			pass  # _greetings sees it through for both at once
@@ -549,6 +662,8 @@ func _seek_shelter(p: Dictionary) -> bool:
 			p.path = path
 			p.activity = "walking to shelter"
 			return true
+	# Nowhere to go. Looking costs many route searches, so wait before looking again.
+	p.retry_at = minute + Tuning.SHELTER_RETRY
 	return false
 
 ## Nothing pressing. Carry on with the current spell, or pick the next one. Anything above
@@ -633,6 +748,7 @@ func _lie_down(p: Dictionary) -> void:
 	p.target = "home" if _at_home(p) else "ground"
 	p.activity = "sleeping"
 	p.slept_from = p.tiredness
+	_free_hands(p)
 
 ## They wake rested in daylight, or for a strong need they can actually do something about.
 func _sleep(p: Dictionary) -> void:
@@ -742,6 +858,7 @@ func _walk(p: Dictionary) -> void:
 		p.path = PackedVector2Array()
 		p.activity = need.doing
 		p.timer = need.minutes
+		_free_hands(p)
 	elif s.is_empty() or not _has_serving(s) or path.is_empty():
 		p.path = PackedVector2Array()
 		p.activity = need.searching
@@ -781,7 +898,8 @@ func need_text(p: Dictionary) -> String:
 	parts.append("Thirsty" if p.thirst >= 60 else ("A little dry" if p.thirst >= 40 else "Not thirsty"))
 	parts.append("Hungry" if p.hunger >= 60 else ("Peckish" if p.hunger >= 40 else "Well fed"))
 	if p.wet >= 10:
-		parts.append("Soaked" if p.wet >= 70 else ("Wet" if p.wet >= Tuning.WET_SEEK else "Damp"))
+		var how: String = "Soaked" if p.wet >= 70 else ("Wet" if p.wet >= Tuning.WET_SEEK else "Damp")
+		parts.append(how + (" and drying" if not is_raining() or covered(p.position) else ""))
 	parts.append("Exhausted" if p.tiredness >= Tuning.EXHAUSTED else ("Tired" if p.tiredness >= 65 else ("A bit tired" if p.tiredness >= Tuning.BED_TIRED else "Rested")))
 	return ", ".join(parts)
 
@@ -798,6 +916,8 @@ func why_text(p: Dictionary) -> String:
 	if NEEDS.has(p.need):
 		return "Because of " + String(p.need)
 	if p.need == "shelter":
+		if p.activity == "sheltering":
+			return "Waiting here to stay dry"
 		return "Because it is raining and they are getting wet"
 	for key in NEEDS:
 		if p[key] >= NEEDS[key].at:
@@ -818,7 +938,7 @@ func place_lines(id: String) -> Array[String]:
 	var lines: Array[String] = []
 	var s := _source(id)
 	if s.is_empty():
-		return lines
+		return _piece_lines(id)
 	var water: bool = s.place == "water"
 	lines.append("Spring" if water else "Berry bush")
 	lines.append("Water to drink" if water else "Berries to eat")
@@ -852,6 +972,26 @@ func place_lines(id: String) -> Array[String]:
 				break
 	return lines
 
+## What one loose thing is, where it is and who handled it last.
+func _piece_lines(id: String) -> Array[String]:
+	var lines: Array[String] = []
+	var thing := piece(id)
+	if thing.is_empty():
+		return lines
+	var title := piece_name(thing.kind)
+	lines.append(title.left(1).to_upper() + title.substr(1))
+	lines.append(Tuning.PIECES[thing.kind].look)
+	if thing.holder != "":
+		lines.append("%s is carrying it" % _name_of(thing.holder))
+	else:
+		var where := _where(thing.position)
+		lines.append("Lying " + (where if where != "" else "on the ground"))
+	if thing.moved > 0:
+		lines.append("Last handled by %s: %s" % [_name_of(thing.by), time_text(thing.moved)])
+	else:
+		lines.append("Nobody has moved it")
+	return lines
+
 func _name_of(id: String) -> String:
 	for p in people:
 		if p.id == id:
@@ -865,7 +1005,7 @@ func to_dict() -> Dictionary:
 	for p in people:
 		saved_people.append({"id": p.id, "name": p.name, "birth_day": p.birth_day, "thirst": p.thirst, "hunger": p.hunger,
 			"tiredness": p.tiredness, "slept_from": p.slept_from, "why": p.why, "activity": p.activity, "need": p.need,
-			"target": p.target, "timer": p.timer, "hail_to": p.hail_to, "hail_left": p.hail_left, "wet": p.wet, "spot_x": p.spot.x, "spot_z": p.spot.y, "x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y,
+			"target": p.target, "timer": p.timer, "hail_to": p.hail_to, "hail_left": p.hail_left, "wet": p.wet, "retry_at": p.retry_at, "spot_x": p.spot.x, "spot_z": p.spot.y, "x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y,
 			"path": Array(p.path).map(func(v: Vector2): return [v.x, v.y])})
 		if p.id == possessed:
 			# Neither who was leading them nor a half-finished meal is kept.
@@ -874,7 +1014,14 @@ func to_dict() -> Dictionary:
 	for s in sources:
 		if s.has("stock"):
 			saved_sources.append({"id": s.id, "stock": s.stock, "regrow_at": s.regrow_at})
-	return {"version": SAVE_VERSION, "minute": minute, "people": saved_people, "sources": saved_sources,
+	var saved_pieces := []
+	for thing in pieces:
+		var at: Vector2 = thing.position
+		if thing.holder != "":
+			at = _person(thing.holder).get("position", at)
+		saved_pieces.append({"id": thing.id, "kind": thing.kind, "x": at.x, "z": at.y,
+			"holder": thing.holder, "by": thing.by, "moved": thing.moved})
+	return {"version": SAVE_VERSION, "minute": minute, "people": saved_people, "sources": saved_sources, "pieces": saved_pieces,
 		"events": events.duplicate(true), "world_id": world_id, "seed": seed_value, "next_event": next_event,
 		"met": met.duplicate(), "knows": knows.duplicate(true)}
 
@@ -897,7 +1044,9 @@ func apply_dict(data: Variant) -> bool:
 			p.wet = clampi(int(entry.get("wet", 0)), 0, 100)
 			p.spot = Vector2(entry.get("spot_x", 0.0), entry.get("spot_z", 0.0))
 			p.home = Vector2(entry.get("home_x", p.home.x), entry.get("home_z", p.home.y))
+			p.retry_at = clampi(int(entry.get("retry_at", 0)), 0, minute + Tuning.SHELTER_RETRY)
 			_resume(p, entry)
+	_replace_pieces(data.get("pieces", []))
 	world_id = data.get("world_id", world_id)
 	seed_value = int(data.get("seed", seed_value))
 	met.clear()
@@ -909,6 +1058,9 @@ func apply_dict(data: Variant) -> bool:
 		for key in ["minute", "before", "after", "cause_event"]:
 			if e.has(key):
 				e[key] = int(e[key])
+		# No number means no known cause.
+		if e.get("cause_event", 1) == 0:
+			e.erase("cause_event")
 		# Events from before they had numbers are numbered in the order they happened.
 		e.id = int(e.get("id", next_event))
 		next_event = e.id + 1
@@ -959,6 +1111,8 @@ func _is_usable(data: Variant) -> bool:
 	for entry in data.people:
 		if not _all_numbers(entry, ["x", "z", "home_x", "home_z", "birth_day", "thirst", "hunger", "tiredness", "slept_from", "timer", "hail_left", "wet", "spot_x", "spot_z"]):
 			return false
+		if entry.get("retry_at", 0) < 0 or not _all_numbers(entry, ["retry_at"]):
+			return false
 		if entry.get("timer", 0) < 0 or not _all_text(entry, ["activity", "need", "target", "why", "hail_to"]) or not entry.get("path", []) is Array:
 			return false
 		for point in entry.get("path", []):
@@ -976,17 +1130,53 @@ func _is_usable(data: Variant) -> bool:
 		# What else an event must hold depends on what it records.
 		if not e.has_all(["other"] if str(e.type) in ["greeted", "acknowledged", "hailed"] else ["before", "after"]):
 			return false
-		if not _all_numbers(e, ["minute", "before", "after", "id", "cause_event"]) or not _all_text(e, ["person", "other", "type", "source", "where"]):
+		if not _all_numbers(e, ["minute", "before", "after", "id", "cause_event"]) or not _all_text(e, ["person", "other", "type", "source", "where", "kind"]):
 			return false
 		var id := int(e.get("id", last_id + 1))
 		if id <= last_id or (e.has("id") and e.id != id):
 			return false
+		# A cause is an earlier event. It may since have left the history.
+		var cause: float = e.get("cause_event", 0)
+		if cause != floorf(cause) or cause < 0 or cause >= id:
+			return false
 		last_id = id
+	if not _are_pieces(data.get("pieces", []), data.people):
+		return false
 	if not _all_numbers(data, ["seed", "next_event"]) or not _all_text(data, ["world_id"]):
 		return false
 	if not data.get("met", {}) is Dictionary or not data.get("met", {}).values().all(_is_number):
 		return false
 	return _are_memories(data.get("knows", {}))
+
+## Every piece is somewhere, held by nobody or by one saved person, who holds only it.
+static func _are_pieces(list: Variant, saved_people: Array) -> bool:
+	if not _records(list, ["id", "x", "z"]):
+		return false
+	var ids := saved_people.map(func(p): return p.id)
+	var holders := {}
+	for entry in list:
+		if not _all_numbers(entry, ["x", "z", "moved"]) or not _all_text(entry, ["kind", "holder", "by"]):
+			return false
+		var holder: String = entry.get("holder", "")
+		if holder != "":
+			if not ids.has(holder) or holders.has(holder):
+				return false
+			holders[holder] = true
+	return true
+
+## Saves from before there were things to pick up leave them where the island put them.
+## One this world does not know is kept, as long as it is a kind that can be drawn.
+func _replace_pieces(saved: Array) -> void:
+	for entry in saved:
+		var thing := piece(entry.id)
+		if thing.is_empty():
+			if not Tuning.PIECES.has(entry.get("kind", "")):
+				continue
+			thing = add_piece(entry.id, entry.kind, Vector2.ZERO)
+		thing.position = Vector2(entry.x, entry.z)
+		thing.holder = entry.get("holder", "")
+		thing.by = entry.get("by", "")
+		thing.moved = int(entry.get("moved", 0))
 
 static func _are_memories(all: Variant) -> bool:
 	if not all is Dictionary:
@@ -1026,6 +1216,12 @@ func _resume(p: Dictionary, entry: Dictionary) -> void:
 	p.hail_to = String(entry.get("hail_to", ""))
 	p.hail_left = clampi(int(entry.get("hail_left", 0)), 0, Tuning.HAIL_MINUTES)
 	p.path = PackedVector2Array()
+	# Cover that is not there any more is an errand dropped, not a damaged save.
+	if p.need == "shelter" and not covered(p.spot):
+		p.activity = "idle"
+		p.need = ""
+		p.target = ""
+		p.why = ""
 	var goal: Variant = null
 	if p.need == "rest" and p.activity != "sleeping":
 		goal = p.home

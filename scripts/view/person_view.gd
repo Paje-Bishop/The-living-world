@@ -21,6 +21,10 @@ var _shown_wet := 0
 ## A faint copy of the figure drawn through leaves, so someone under a tree can still be found.
 var _through := StandardMaterial3D.new()
 var _showing_through := false
+## Whether this is the person being looked at, which is when they show through leaves.
+var picked := false
+## What they are carrying, drawn in front of them.
+var _held := MeshInstance3D.new()
 
 func setup(p: Dictionary, t: WorldTerrain, library: ModelLibrary) -> void:
 	person = p
@@ -46,7 +50,20 @@ func setup(p: Dictionary, t: WorldTerrain, library: ModelLibrary) -> void:
 	label.no_depth_test = true
 	label.outline_size = 12
 	add_child(label)
+	_held.visible = false
+	body.add_child(_held)
 	position = _spot()
+
+## Show what is in their arms; null for nothing.
+func hold(kind: String, mesh: Mesh) -> void:
+	_held.visible = mesh != null
+	if mesh == null:
+		return
+	_held.mesh = mesh
+	# The long ones go across the body, clear of the legs.
+	_held.position = Vector3(0, 1.0, -0.36)
+	_held.rotation = Vector3(0.9, 0, 0) if kind != "branch" else Vector3(0, 0, 0.12)
+	_held.scale = Vector3.ONE * (0.75 if kind != "leaf" else 0.6)
 
 func _spot() -> Vector3:
 	var at: Vector2 = person.position
@@ -105,10 +122,11 @@ func refresh(delta: float, running: bool) -> void:
 	var move := target - position
 	position = position.lerp(target, minf(1.0, delta * 8.0))
 	var under: bool = person.activity == "sheltering"
-	if under != _showing_through:
-		_showing_through = under
+	var through: bool = under and picked
+	if through != _showing_through:
+		_showing_through = through
 		for mat: StandardMaterial3D in _dry:
-			mat.next_pass = _through if under else null
+			mat.next_pass = _through if through else null
 	var wet := int(person.get("wet", 0))
 	if wet != _shown_wet:
 		_shown_wet = wet
@@ -129,7 +147,7 @@ func refresh(delta: float, running: bool) -> void:
 		var to := other.position - position
 		if Vector2(to.x, to.z).length() > 0.1:
 			body.rotation.y = lerp_angle(body.rotation.y, atan2(-to.x, -to.z), minf(1.0, delta * 6.0))
-	label.text = person.name + (" (asleep)" if asleep else "")
+	label.text = person.name + (" (asleep)" if asleep else (" (sheltering)" if under else ""))
 	label.position.y = 0.9 if asleep else 2.15
 	if walking and Vector2(move.x, move.z).length() > 0.02:
 		body.rotation.y = lerp_angle(body.rotation.y, atan2(-move.x, -move.z), minf(1.0, delta * 8.0))

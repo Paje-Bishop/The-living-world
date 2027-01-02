@@ -22,9 +22,10 @@ func write(data: Dictionary) -> bool:
 	file.close()
 	if FileAccess.file_exists(path):
 		# A world saved by an earlier build is copied once, as it was, since that build may
-		# not read what this one writes: before event numbers (13), or before memories (14).
+		# not read what this one writes: before event numbers (13), memories (14) or loose
+		# things (16).
 		var old := parse(path)
-		for added in [["next_event", ".before-13"], ["knows", ".before-14"]]:
+		for added in [["next_event", ".before-13"], ["knows", ".before-14"], ["pieces", ".before-16"]]:
 			if not old.is_empty() and data.has(added[0]) and not old.has(added[0]):
 				var before: String = path + added[1]
 				if not FileAccess.file_exists(before) and DirAccess.copy_absolute(path, before) != OK:

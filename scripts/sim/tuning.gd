@@ -79,6 +79,16 @@ const WET_RATE := 2
 const WET_SEEK := 35  # with nothing pressing, they go to stand under a tree
 const CANOPY := 1.8  # metres from a trunk that stay dry
 const SHELTER_SEARCH := 30.0  # how far off they will look for a tree
+## Game minutes before looking again, after finding nowhere dry.
+const SHELTER_RETRY := 15
+
+# ---- Loose things --------------------------------------------------------
+## What can be picked up. "look" is what anyone can tell by seeing one.
+const PIECES := {
+	"branch": {"name": "fallen branch", "look": "Long and stiff"},
+	"leaf": {"name": "broad leaf", "look": "Wide, thin and floppy"},
+	"bark": {"name": "slab of bark", "look": "A broad, stiff slab"},
+}
 
 # ---- Camera and saving ----------------------------------------------------
 ## While following someone the camera looks down at least this steeply (radians).
