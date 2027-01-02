@@ -21,6 +21,12 @@ var cover_ring: MeshInstance3D
 var from_above := false
 ## The loose things, drawn where they lie, by id.
 var piece_nodes := {}
+## What you would wedge up if you pressed R now, drawn faintly where it would go.
+var ghost: MeshInstance3D
+## A small ring under the thing R would pick up.
+var reach_ring: MeshInstance3D
+## Drawn over a roof being looked at, so the leaves above do not hide it.
+var _shows_through: StandardMaterial3D
 var _library: ModelLibrary
 var _terrain: WorldTerrain
 ## Food bushes that can be drawn picked bare, by source id.
@@ -38,7 +44,8 @@ func setup(terrain: WorldTerrain, scenery: Scenery, world_seed: int) -> void:
 	navigation.build(terrain, scenery.tree_positions)
 	state.find_path = navigation.path
 	for t in scenery.tree_positions:
-		state.add_tree(Vector2(t.x, t.z))
+		var small: bool = scenery.tree_sizes.get(t, 1.0) < 1.0
+		state.add_tree(Vector2(t.x, t.z), Tuning.CANOPY_SMALL if small else Tuning.CANOPY)
 	var spring := _open_spot(terrain, Vector2(-7, -5))
 	var camp := _open_spot(terrain, Vector2(8, 3))
 	state.add_source("spring-1", spring)
@@ -127,38 +134,104 @@ func _loose_spot(terrain: WorldTerrain, anchor: Vector2, camp: Vector2, n: int) 
 func piece_mesh(kind: String) -> Mesh:
 	return _library.mesh(kind)
 
+## Where a thing is drawn: on the ground, in someone's arms, or up in a tree.
 func _piece_position(thing: Dictionary) -> Vector3:
+	if thing.slot >= 0:
+		return roof_transform(thing.kind, thing.trunk, thing.slot).origin
 	var at: Vector2 = thing.position
 	if thing.holder != "":
 		at = state._person(thing.holder).get("position", at)
 	return Vector3(at.x, _terrain.height_at(at.x, at.y), at.y)
 
+## Something wedged into a trunk: its length runs out from the tree, level with a slight
+## fall, above head height. Leaf and slab are stretched to cover the patch that stays dry,
+## so what you see is what the rule does.
+func roof_transform(kind: String, trunk: Vector2, slot: int) -> Transform3D:
+	var box := piece_mesh(kind).get_aabb()
+	var out := WorldState.slot_dir(slot)
+	var along := Vector3(out.x, 0, out.y)
+	var across := along.cross(Vector3.UP)
+	var branch := kind == "branch"
+	var length := 1.75 if branch else Tuning.ROOF_DRY * 2.0
+	var width := box.size.z if branch else Tuning.ROOF_DRY * 2.0
+	var basis := Basis(across, -0.12) * Basis(along, Vector3.UP, across)
+	basis = basis * Basis.from_scale(Vector3(length / box.size.x, 1.0, width / box.size.z))
+	var middle := trunk + out * (1.05 if branch else Tuning.ROOF_OUT)
+	var floor_at := WorldState.slot_point(trunk, slot)
+	var height: float = {"branch": 2.0, "leaf": 2.1, "bark": 2.05}.get(kind, 2.05)
+	var origin := Vector3(middle.x, _terrain.height_at(floor_at.x, floor_at.y) + height, middle.y)
+	return Transform3D(basis, origin - basis * Vector3(box.get_center().x, 0, box.get_center().z))
+
 ## Loose things lie where the world says; carried ones are drawn by whoever has them.
 func _show_pieces() -> void:
+	# A thing that is no longer in the world is no longer drawn.
+	for id in piece_nodes.keys():
+		if state.piece(id).is_empty():
+			piece_nodes[id].queue_free()
+			piece_nodes.erase(id)
 	for thing in state.pieces:
 		if not piece_nodes.has(thing.id):
 			var made := MeshInstance3D.new()
-			made.mesh = piece_mesh(thing.kind)
-			made.rotation.y = fposmod(hash(thing.id), TAU)
 			add_child(made)
 			piece_nodes[thing.id] = made
 		var node: MeshInstance3D = piece_nodes[thing.id]
+		node.mesh = piece_mesh(thing.kind)
 		node.visible = thing.holder == ""
-		node.position = _piece_position(thing)
+		if thing.slot >= 0:
+			node.transform = roof_transform(thing.kind, thing.trunk, thing.slot)
+		else:
+			node.transform = Transform3D(Basis(Vector3.UP, fposmod(hash(thing.id), TAU)), _piece_position(thing))
 	for v in views:
 		var held := state.held_by(v.person.id)
 		v.hold(held.get("kind", ""), null if held.is_empty() else piece_mesh(held.kind))
 
-## What the selected person is standing under, or heading to stand under.
+## Show what R would do, from the offer the world makes: a faint copy of what would go up,
+## or a ring under what would be picked up. An empty offer shows neither.
+func preview(offer: Dictionary) -> void:
+	var verb: String = offer.get("verb", "")
+	ghost.visible = verb == "wedge"
+	reach_ring.visible = verb == "pick up"
+	if ghost.visible:
+		var kind: String = state.piece(offer.piece).kind
+		ghost.mesh = piece_mesh(kind)
+		ghost.transform = roof_transform(kind, offer.trunk, offer.slot)
+	if reach_ring.visible:
+		var thing := state.piece(offer.piece)
+		var at: Vector2 = thing.position
+		reach_ring.position = Vector3(at.x, _terrain.height_at(at.x, at.y) + 0.12, at.y)
+
+## The dry ground under the roof you are looking at, or under what the selected person is
+## standing under or heading for.
 func _show_cover_ring() -> void:
 	cover_ring.visible = false
-	if selected == null or not from_above or selected.person.need != "shelter":
+	for node: MeshInstance3D in piece_nodes.values():
+		node.material_overlay = null
+	if not from_above:
 		return
-	for tree in state.trees:
-		if tree.distance_to(selected.person.spot) <= Tuning.CANOPY:
-			cover_ring.position = Vector3(tree.x, _terrain.height_at(tree.x, tree.y) + 0.15, tree.y)
-			cover_ring.visible = true
-			return
+	var at := Vector2.INF
+	var dry := Tuning.ROOF_DRY
+	var looked_at := state.piece(selected_place)
+	if not looked_at.is_empty() and state.is_roof(looked_at):
+		at = looked_at.position
+	elif selected != null and selected.person.need == "shelter":
+		var spot: Vector2 = selected.person.spot
+		var roof := state.roof_over(spot)
+		if selected.person.target == "roof" and not roof.is_empty():
+			at = roof.position
+		else:
+			for tree in state.trees:
+				if tree.distance_to(spot) <= state.dry_round(tree):
+					at = tree
+					dry = state.dry_round(tree)
+					break
+	if at == Vector2.INF:
+		return
+	var roofed := state.roof_over(at)
+	if not roofed.is_empty() and piece_nodes.has(roofed.id):
+		piece_nodes[roofed.id].material_overlay = _shows_through
+	cover_ring.position = Vector3(at.x, _terrain.height_at(at.x, at.y) + 0.15, at.y)
+	cover_ring.scale = Vector3(dry / Tuning.CANOPY, 1.0, dry / Tuning.CANOPY)
+	cover_ring.visible = true
 
 func _without_last_surface(full: Mesh) -> ArrayMesh:
 	var bare := ArrayMesh.new()
@@ -256,6 +329,27 @@ func _make_marker() -> void:
 	cover_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cover_ring.visible = false
 	add_child(cover_ring)
+	var see_through: StandardMaterial3D = faint.duplicate()
+	see_through.no_depth_test = false
+	see_through.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_shows_through = see_through.duplicate()
+	_shows_through.no_depth_test = true
+	_shows_through.albedo_color.a = 0.6
+	see_through.albedo_color.a = 0.28
+	ghost = MeshInstance3D.new()
+	ghost.material_override = see_through
+	ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ghost.visible = false
+	add_child(ghost)
+	var small := TorusMesh.new()
+	small.inner_radius = 0.6
+	small.outer_radius = 0.7
+	reach_ring = MeshInstance3D.new()
+	reach_ring.mesh = small
+	reach_ring.material_override = faint
+	reach_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	reach_ring.visible = false
+	add_child(reach_ring)
 
 func place_position(source: Dictionary) -> Vector3:
 	var at: Vector2 = source.position

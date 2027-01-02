@@ -298,7 +298,7 @@ func set_mode(next: Mode) -> void:
 			ui.show_only(null)
 			ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  Space jump  ·  Tab God View  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
 			if possessed != null:
-				ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  E drink or eat  ·  R pick up or put down  ·  P or Tab let go  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
+				ui.hint.text = "WASD walk  ·  mouse or arrows look  ·  Shift run  ·  E drink or eat  ·  R pick up, drop or wedge  ·  P or Tab let go  ·  T stop time  ·  [ ] time speed  ·  Esc pause"
 		Mode.GOD:
 			ui.show_only(null)
 			ui.hint.text = "WASD move  ·  drag or arrows turn  ·  scroll or Q/E zoom  ·  click people and things  ·  B places  ·  F follow  ·  T stop time  ·  [ ] speed  ·  Tab return  ·  Esc pause"
@@ -340,6 +340,7 @@ func _show_prompt(delta: float) -> void:
 		life.state.use_note = ""
 		_note_left = 4.0
 	var text := ""
+	var handy := {}
 	if possessed != null and mode == Mode.WALK:
 		var doing := life.state.using()
 		if doing != "":
@@ -351,6 +352,7 @@ func _show_prompt(delta: float) -> void:
 			if not offer.is_empty():
 				lines.append(("E  ·  " if offer.ok and life.running else "") + offer.text)
 			var hands_do := life.state.hands_offer()
+			handy = hands_do
 			if not hands_do.is_empty():
 				lines.append(("R  ·  " if life.running else "") + hands_do.text)
 			if not life.running and (offer.get("ok", false) or not hands_do.is_empty()):
@@ -359,6 +361,7 @@ func _show_prompt(delta: float) -> void:
 			if _note_left > 0.0:
 				text = ui.note + ("\n" + text if text != "" else "")
 	ui.prompt.text = text
+	life.preview(handy)
 
 ## People noticing each other is said out loud for a few seconds, so it is not missed.
 ## While you walk as someone you get no report of what happens elsewhere.
@@ -435,6 +438,8 @@ func _show_status() -> void:
 	if possessed != null:
 		var who: Dictionary = possessed.person
 		ui.clock.text += "\nYou are %s  ·  %s" % [who.name, life.state.need_text(who)]
+		if life.state.is_raining():
+			ui.clock.text += "  ·  under cover" if life.state.covered(who.position) else "  ·  out in the rain"
 		# A stopped world holds the person you are in, too, and so does a meal.
 		player.frozen = not life.running or life.state.using() != ""
 	# A place that is gone takes its card and ring with it.
@@ -503,8 +508,7 @@ func place_at(screen: Vector2) -> String:
 	for thing in life.state.pieces:
 		if thing.holder != "":
 			continue
-		var at: Vector2 = thing.position
-		var point := Vector3(at.x, terrain.height_at(at.x, at.y) + 0.2, at.y)
+		var point := life._piece_position(thing) + Vector3(0, 0.2, 0)
 		if not god.camera.is_position_behind(point):
 			var gap := god.camera.unproject_position(point).distance_to(screen)
 			if gap < nearest:

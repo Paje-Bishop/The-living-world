@@ -77,18 +77,27 @@ const RAIN_MAX := 120
 ## Wetness runs 0 to 100: up this much a minute in the open, down one a minute when dry.
 const WET_RATE := 2
 const WET_SEEK := 35  # with nothing pressing, they go to stand under a tree
-const CANOPY := 1.8  # metres from a trunk that stay dry
+const CANOPY := 1.8  # metres from a big tree's trunk that stay dry
+const CANOPY_SMALL := 1.0  # and from a small one's (drawn below full size)
 const SHELTER_SEARCH := 30.0  # how far off they will look for a tree
 ## Game minutes before looking again, after finding nowhere dry.
 const SHELTER_RETRY := 15
 
 # ---- Loose things --------------------------------------------------------
-## What can be picked up. "look" is what anyone can tell by seeing one.
+## What can be picked up. "look" is what anyone can tell by seeing one. The rules for
+## building come from the two properties alone: a stiff thing stays where it is wedged, a
+## floppy one needs a bare support under it, and one that sheds water keeps the ground dry.
 const PIECES := {
-	"branch": {"name": "fallen branch", "look": "Long and stiff"},
-	"leaf": {"name": "broad leaf", "look": "Wide, thin and floppy"},
-	"bark": {"name": "slab of bark", "look": "A broad, stiff slab"},
+	"branch": {"name": "fallen branch", "look": "Long and stiff", "stiff": true, "sheds": false},
+	"leaf": {"name": "broad leaf", "look": "Wide, thin and floppy", "stiff": false, "sheds": true},
+	"bark": {"name": "slab of bark", "look": "A broad, stiff slab", "stiff": true, "sheds": true},
 }
+
+# ---- Roofs ---------------------------------------------------------------
+## Things are wedged into a trunk from one of its four sides, above head height.
+const ROOF_REACH := 2.2  # how near the trunk you must stand
+const ROOF_OUT := 1.2  # from the trunk to the middle of the dry patch
+const ROOF_DRY := 0.75  # radius of the patch a roof keeps dry
 
 # ---- Camera and saving ----------------------------------------------------
 ## While following someone the camera looks down at least this steeply (radians).

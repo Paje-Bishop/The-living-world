@@ -11,7 +11,7 @@ Download `TheLivingWorld-mac.zip` from the latest release, unzip it, right-click
 | Move | WASD (Shift faster) | WASD |
 | Look | mouse or arrows | drag or arrows |
 | Zoom | | scroll, pinch or Q/E |
-| Other | Space jump (as yourself); E drink or eat, R pick up or put down (as someone) | |
+| Other | Space jump (as yourself); E drink or eat, R pick up, put down or wedge into a tree (as someone) | |
 
 Tab (or G) switches view. Esc pauses.
 
@@ -23,7 +23,9 @@ To walk as someone, open their card and press P or click Possess. P or Tab lets 
 
 It rains once a day, by day. People caught out get wet, and with nothing pressing they walk to a nearby tree and wait it out; thirst and hunger still come first. Getting wet does them no harm yet. Select someone under a tree to see them through the leaves.
 
-Fallen branches, broad leaves and slabs of bark lie near camp. Walking as someone, press R to pick one up or put it down. They carry one at a time, keep it when you let go, and set it down to drink, eat or sleep. Click one in God View to see what it is and who handled it last. Nothing can be built with them yet.
+Fallen branches, broad leaves and slabs of bark lie near camp. Walking as someone, press R to pick one up or put it down. They carry one at a time, keep it when you let go, and set it down to drink, eat or sleep. Click one in God View to see what it is and who handled it last.
+
+**Roofs.** Small trees keep only the ground close to the trunk dry. Carry something to a trunk and a faint shape shows where R would put it. A slab of bark wedged there keeps the rain off on that side. A branch alone keeps nothing off, but a broad leaf laid on it does; a leaf with nothing under it slides off. Stand under it, or let go and watch someone else find it. People do not build on their own yet.
 
 People walk home and sleep at night. With nothing pressing they sit, look around, or walk to the water's edge or the trees.
 

@@ -1347,6 +1347,296 @@ func _check_pieces_on_island() -> void:
 	life.running = true
 	main.set_mode(main.Mode.WALK)
 
+## Someone led, beside a small tree, with a branch, a leaf and a slab to hand. The tree
+## is at (10, 0); its east side is the patch at (11.2, 0), outside what it keeps dry itself.
+func _builder() -> WorldState:
+	var w := _leisure(2)
+	w.landmarks.clear()
+	w.add_tree(Vector2(10, 0), Tuning.CANOPY_SMALL)
+	w.add_piece("branch-1", "branch", Vector2(12, 0))
+	w.add_piece("leaf-1", "leaf", Vector2(12.4, 0.8))
+	w.add_piece("bark-1", "bark", Vector2(12.4, -0.8))
+	w.people[0].position = Vector2(11.8, 0)
+	w.people[0].home = w.people[0].position
+	w.people[1].position = Vector2(40, 0)
+	w.people[1].home = w.people[1].position
+	w.possess("a")
+	return w
+
+func _check_roofs() -> void:
+	var patch := Vector2(11.2, 0)
+	var w := _builder()
+	var a: Dictionary = w.people[0]
+	check(not w.covered(patch) and w.covered(Vector2(10.9, 0)), "a small tree keeps only the ground close to its trunk dry")
+	w.use_hands(Vector2.ZERO)
+	var offer := w.hands_offer()
+	check(offer.verb == "wedge" and offer.text == "Wedge the fallen branch into this small tree" and offer.position.is_equal_approx(patch),
+		"with something in your hands by a tree, you are told where it would go")
+	check(w.use_hands(Vector2.ZERO) and w.piece("branch-1").slot == 1 and w.held_by("a").is_empty() and not w.covered(patch),
+		"a branch stays where it is wedged, and keeps no rain off by itself")
+	w.pick_up(a, "leaf-1")
+	check(w.hands_offer().text == "Lay the broad leaf on the fallen branch" and w.use_hands(Vector2.ZERO) and w.covered(patch)
+		and w.roof_over(patch).id == "leaf-1", "a leaf laid on it keeps the ground under it dry")
+	check(w.hands_offer().piece == "leaf-1" and w.hands_offer().text == "Take down the broad leaf", "the one on top comes off first")
+	check(w.pick_up(a, "branch-1") and w.piece("leaf-1").slot == -1 and not w.covered(patch)
+		and w.events[-1].type == "fell" and w.events[-1].kind == "leaf", "take the branch and the leaf falls with it gone")
+	w.put_down(a, Vector2(12, 0))
+	w.pick_up(a, "leaf-1")
+	check(w.hands_offer().verb == "try" and w.use_hands(Vector2.ZERO) and w.piece("leaf-1").slot == -1 and not w.covered(patch)
+		and w.events[-1].type == "slid_off" and "slid off" in w.use_note, "a leaf with nothing under it slides off, and is still there")
+	check("nothing under it" in w.recent_lines("a")[0], "and the try is remembered")
+	w.pick_up(a, "bark-1")
+	check(w.use_hands(Vector2.ZERO) and w.covered(patch), "a stiff slab keeps the same patch dry on its own")
+	w.pick_up(a, "branch-1")
+	check(w.hands_offer().verb == "put down", "a side already covered takes nothing more")
+
+	# No room: the other side of the slot is water or a cliff.
+	var blocked := _builder()
+	blocked.use_hands(Vector2.ZERO)
+	var straight: Callable = blocked.find_path
+	blocked.find_path = func(from: Vector2, to: Vector2) -> PackedVector2Array:
+		return PackedVector2Array() if to.is_equal_approx(patch) else straight.call(from, to)
+	check(blocked.hands_offer().verb == "put down", "nothing is offered where there is no open ground under it")
+
+	# Someone else finds it in the rain, without being told what it is.
+	w = _builder()
+	a = w.people[0]
+	w.pick_up(a, "bark-1")
+	w.wedge(a)
+	w.release()
+	a.position = Vector2(11.8, 30)
+	a.home = a.position
+	var b: Dictionary = w.people[1]
+	b.position = Vector2(14, 0)
+	b.home = b.position
+	b.tiredness = 0
+	w.minute = w.rain_spell(0).x - 1
+	for i in 30:
+		b.thirst = 0
+		b.hunger = 0
+		w.step()
+		if b.activity == "sheltering":
+			break
+	check(b.activity == "sheltering" and b.target == "roof" and not w.roof_over(b.position).is_empty(),
+		"in the rain another walks to the roof and stands under it")
+	check("roof of leaf or bark" in w.recent_lines("b")[0], "and remembers what kept them dry")
+	var damp: int = b.wet
+	w.step()
+	check(b.wet == damp - 1 and w.covered(b.position) and not w.covered(a.position), "dry under it while it pours")
+
+	# Reload part way there, and under it.
+	var saved := JSON.stringify(w.to_dict())
+	var again := _builder()
+	check(again.apply_dict(JSON.parse_string(saved)) and again.people[1].activity == "sheltering" and again.covered(patch)
+		and again.piece("bark-1").slot == 1 and again.piece("bark-1").trunk == Vector2(10, 0), "a save keeps the roof and who is under it")
+	again.people[0].position = Vector2(11.8, 0)
+	again.possess("a")
+	check(again.pick_up(again.people[0], "bark-1") and again.held_by("a").id == "bark-1", "it can be taken back")
+	again.step()
+	check(again.people[1].activity != "sheltering" and not again.covered(patch), "take the roof away and whoever stood under it moves on")
+
+	var gone := _builder()
+	gone.remove_tree(Vector2(10, 0))
+	check(gone.apply_dict(JSON.parse_string(saved)) and gone.piece("bark-1").slot == -1 and gone.pieces.size() == 3,
+		"a roof whose tree is not there has come down, and is not lost")
+
+	var refused := 0
+	for spoil in [["slot", 7], ["slot", 1.5], ["kind", "gold"], ["holder", "a"], ["kind", "leaf"]]:
+		var broken: Dictionary = JSON.parse_string(saved)
+		for entry in broken.pieces:
+			if entry.id == "bark-1":
+				entry[spoil[0]] = spoil[1]
+		if not _builder().apply_dict(broken):
+			refused += 1
+	var doubled: Dictionary = JSON.parse_string(saved)
+	for entry in doubled.pieces:
+		if entry.id == "branch-1":
+			entry.merge({"slot": 1, "tx": 10.0, "tz": 0.0}, true)
+	var nameless: Dictionary = JSON.parse_string(saved)
+	nameless.pieces[0].erase("kind")
+	check(refused == 5 and not _builder().apply_dict(doubled) and not _builder().apply_dict(nameless),
+		"roofs that could not have been built are refused")
+
+	var saves := SaveGame.new()
+	saves.path = "user://selftest_roofs.json"
+	for suffix in ["", ".bak", ".before-17"]:
+		DirAccess.remove_absolute(saves.path + suffix)
+	var before: Dictionary = JSON.parse_string(saved)
+	before.erase("roofs")
+	saves.write(before)
+	saves.write(JSON.parse_string(saved))
+	saves.write(JSON.parse_string(saved))
+	check(FileAccess.file_exists(saves.path + ".before-17") and not '"roofs"' in FileAccess.get_file_as_string(saves.path + ".before-17"),
+		"the world from before roofs is kept once")
+	for suffix in ["", ".bak", ".before-17"]:
+		DirAccess.remove_absolute(saves.path + suffix)
+
+## What ChatGPT (Dot) asked after Build 16.
+func _check_exact_restore_and_hands() -> void:
+	var w := _handy()
+	var data: Dictionary = JSON.parse_string(JSON.stringify(w.to_dict()))
+	var none := data.duplicate(true)
+	none.pieces = []
+	var back := _handy()
+	check(back.apply_dict(none) and back.pieces.is_empty(), "a save with no things in it loads with none")
+	var one := data.duplicate(true)
+	one.pieces = [one.pieces[1]]
+	back = _handy()
+	check(back.apply_dict(one) and back.pieces.size() == 1 and back.pieces[0].id == "leaf-1" and back.piece("branch-1").is_empty(),
+		"and one with some loads exactly those")
+
+	# No room at their feet: it goes beside them. No room at all: they keep it and drink.
+	for nowhere in [false, true]:
+		w = _handy()
+		var a: Dictionary = w.people[0]
+		w.add_source("w", Vector2(0, 1))
+		w.possess("a")
+		w.use_hands(Vector2.ZERO)
+		a.thirst = 70
+		var feet: Vector2 = a.position
+		w.find_path = func(from: Vector2, to: Vector2) -> PackedVector2Array:
+			if to.is_equal_approx(Vector2(0, 1)) or (not nowhere and not to.is_equal_approx(feet)):
+				return PackedVector2Array([from, to])
+			return PackedVector2Array()
+		var drinking := w.begin_use() and w.using() == "drinking"
+		if nowhere:
+			check(drinking and w.held_by("a").id == "branch-1", "with nowhere at all to set it down they keep hold, and still drink")
+		else:
+			check(drinking and w.held_by("a").is_empty() and w.piece("branch-1").position.distance_to(feet) > 0.5,
+				"with no room at their feet it is set down beside them")
+
+## The real thing on the real island: a slab wedged into a small tree near camp, seen from
+## below and above, and used by someone else when it rains.
+func _check_roofs_on_island() -> void:
+	var life: Life = main.life
+	var island := life.state
+	var before := island.to_dict()
+	var mara: Dictionary = island.people[0]
+	var ivo: Dictionary = island.people[1]
+	var trunks := island.trees.filter(func(t): return island.dry_round(t) < Tuning.CANOPY)
+	trunks.sort_custom(func(x, y): return mara.home.distance_squared_to(x) < mara.home.distance_squared_to(y))
+	check(trunks.size() > 100 and trunks.size() < island.trees.size() - 100, "the island has both small and big trees (%d small of %d)" % [trunks.size(), island.trees.size()])
+	var trunk := Vector2.INF
+	var slot := -1
+	var stand := Vector2.INF
+	for t: Vector2 in trunks:
+		for side in 4:
+			var spot := WorldState.slot_point(t, side)
+			var at: Vector2 = t + WorldState.slot_dir(side) * 1.9
+			if island._open_between(at, spot) and island._open_between(spot, spot) and island._open_between(at, at) and not island.covered(spot):
+				trunk = t
+				slot = side
+				stand = at
+				break
+		if slot >= 0:
+			break
+	check(slot >= 0, "a small tree near camp has open ground beside it")
+	main.set_mode(main.Mode.GOD)
+	life.running = false
+	island.minute = (island.day() + 1) * 1440 + 13 * 60
+	island.minute += 0 if not island.is_raining() else 240
+	for p in island.people:
+		p.thirst = 0
+		p.hunger = 0
+		p.tiredness = 0
+		p.activity = "idle"
+		p.need = ""
+		p.target = ""
+		p.path = PackedVector2Array()
+		p.hail_left = 0
+		p.timer = 0
+		p.wet = 0
+	mara.position = stand
+	ivo.position = ivo.home
+	life.views[0].snap()
+	life.selected = life.views[0]
+	await tap(KEY_P)
+	check(island.pick_up(mara, "bark-1") == false, "the slab is not within reach from here")
+	var slab := island.piece("bark-1")
+	slab.holder = "person-1"
+	var to: Vector2 = trunk - stand
+	main.player.yaw = atan2(-to.x, -to.y)
+	main.player.pitch = 0.25
+	main.player._apply_look()
+	life.running = true
+	await frames(20)
+	await get_tree().process_frame
+	check("Wedge the slab of bark into this small tree" in main.ui.prompt.text and life.ghost.visible, "you see where it would go before you press R")
+	await shot("31_roof_preview")
+	await tap(KEY_R)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(slab.slot == slot and island.covered(slab.position) and life.piece_nodes["bark-1"].visible and not life.ghost.visible,
+		"R wedges it into the tree")
+	var node: MeshInstance3D = life.piece_nodes["bark-1"]
+	var drawn: AABB = node.transform * node.mesh.get_aabb()
+	var ground: float = main.terrain.height_at(slab.position.x, slab.position.y)
+	check(drawn.position.y > ground + 1.7 and drawn.size.x > 1.2 and drawn.size.z > 1.2 and drawn.grow(0.1).has_point(Vector3(slab.position.x, node.position.y, slab.position.y)),
+		"it is drawn over the patch it keeps dry, above head height (%.2f m)" % (drawn.position.y - ground))
+	check(island.hands_offer().get("verb") == "pick up" and life.reach_ring.visible, "and what R would take is ringed")
+
+	# Step back under it, and let it rain.
+	var under: Vector2 = slab.position
+	main.player.place(Vector3(under.x, main.terrain.height_at(under.x, under.y) + 0.1, under.y), main.player.yaw, 0.6)
+	island.minute = island.rain_spell(island.day() + 1).x
+	await frames(10)
+	await get_tree().process_frame
+	check(island.is_raining() and "under cover" in main.ui.clock.text, "standing under it in the rain, you are told you are dry")
+	await shot("32_under_roof")
+
+	# You step aside, let go, and the other one comes to it.
+	await tap(KEY_P)
+	life.running = false
+	mara.position = stand + WorldState.slot_dir(slot) * 3.0
+	life.views[0].snap()
+	ivo.position = under + WorldState.slot_dir(slot) * 2.5
+	if not island._open_between(ivo.position, ivo.position):
+		ivo.position = stand
+	ivo.wet = Tuning.WET_SEEK
+	ivo.activity = "idle"
+	ivo.need = ""
+	ivo.path = PackedVector2Array()
+	mara.activity = "sitting"
+	mara.timer = 60
+	mara.wet = 0
+	for i in 15:
+		island.step()
+		if ivo.activity == "sheltering":
+			break
+	check(ivo.activity == "sheltering" and not island.roof_over(ivo.position).is_empty(), "the other one walks in under your roof")
+	for v in life.views:
+		v.snap()
+	life.selected = life.views[1]
+	main.god.focus = life.views[1].position
+	main.god.distance = 10.0
+	main.god.pitch = 0.6
+	await frames(20)
+	await get_tree().process_frame
+	check(life.cover_ring.visible and is_equal_approx(life.cover_ring.scale.x, Tuning.ROOF_DRY / Tuning.CANOPY)
+		and life.piece_nodes["bark-1"].material_overlay != null, "with them selected, the dry ground is ringed and the roof shows through the leaves")
+	await shot("33_shelter_roof")
+	life.clear_selection()
+	var at_screen: Vector2 = main.god.camera.unproject_position(life._piece_position(slab) + Vector3(0, 0.2, 0))
+	life.views[1].visible = false
+	ivo.position += Vector2(30, 0)
+	life.views[1].snap()
+	main.select_at(at_screen)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(life.selected_place == "bark-1" and "Wedged into a tree" in main.ui.person_text.text and "A small tree" in main.ui.person_text.text,
+		"clicking the roof says what it is doing")
+	life.views[1].visible = true
+	island.apply_dict(JSON.parse_string(JSON.stringify(before)))
+	await get_tree().process_frame
+	check(island.piece("bark-1").slot == -1, "put back as it was")
+	for v in life.views:
+		v.snap()
+	life.clear_selection()
+	main.god.distance = 55.0
+	main.god.pitch = 0.85
+	life.running = true
+	main.set_mode(main.Mode.WALK)
+
 func _hails(w: WorldState) -> Array:
 	return w.events.filter(func(e): return e.type == "hailed")
 
@@ -2098,6 +2388,9 @@ func _run() -> void:
 	_check_shelter_guards()
 	_check_pieces()
 	await _check_pieces_on_island()
+	_check_roofs()
+	_check_exact_restore_and_hands()
+	await _check_roofs_on_island()
 	await _check_borrowed_animation()
 	await _check_low_setting()
 	main.settings.quality = 1

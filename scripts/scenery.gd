@@ -5,6 +5,8 @@ extends Node3D
 var terrain: WorldTerrain
 var rng := RandomNumberGenerator.new()
 var tree_positions: Array[Vector3] = []
+## How large each tree is drawn, by position.
+var tree_sizes := {}
 var grass_nodes: Array[MultiMeshInstance3D] = []
 var bush_nodes: Array[MultiMeshInstance3D] = []
 var near_trees: Array[MultiMeshInstance3D] = []
@@ -43,7 +45,7 @@ func build(t: WorldTerrain, world_seed: int) -> void:
 ## Full detail close by, a lighter model farther off.
 func _trees(id: String, spots: Array[Vector3]) -> void:
 	var state := rng.state
-	for node in _scatter(library.mesh(id), spots, 0.75, 1.25, DETAIL_RANGE, true):
+	for node in _scatter(library.mesh(id), spots, 0.75, 1.25, DETAIL_RANGE, true, tree_sizes):
 		node.visibility_range_end_margin = 4.0
 		near_trees.append(node)
 	rng.state = state  # Same turn and size for the distant copy.
@@ -53,12 +55,15 @@ func _trees(id: String, spots: Array[Vector3]) -> void:
 		far_trees.append(node)
 
 ## Grouped into chunks so far-away ones can be skipped.
-func _scatter(mesh: Mesh, spots: Array[Vector3], smin: float, smax: float, range_end: float, shadows: bool) -> Array[MultiMeshInstance3D]:
+func _scatter(mesh: Mesh, spots: Array[Vector3], smin: float, smax: float, range_end: float, shadows: bool, sizes := {}) -> Array[MultiMeshInstance3D]:
 	var chunks := {}
 	for p in spots:
 		var key := Vector2i(floori(p.x / CHUNK), floori(p.z / CHUNK))
 		var center := Vector3((key.x + 0.5) * CHUNK, 0, (key.y + 0.5) * CHUNK)
-		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(smin, smax))
+		var turn := rng.randf() * TAU
+		var size := rng.randf_range(smin, smax)
+		sizes[p] = size
+		var basis := Basis(Vector3.UP, turn).scaled(Vector3.ONE * size)
 		if not chunks.has(key):
 			chunks[key] = [center, [] as Array[Transform3D]]
 		chunks[key][1].append(Transform3D(basis, p - center))

@@ -207,3 +207,22 @@ Step 1 of ChatGPT (Dot)'s queue after rain, plus the fixes from Dot's Build 15 r
 Save: the file holds each thing, where it is and who has it, and each person's next time to look for
 cover. The first save over a Build 15 world copies it to `world.json.before-16`. Build 15 can still load
 a Build 16 world, but forgets where things were moved to.
+
+## Build 17: roofs (all provisional)
+
+ChatGPT (Dot)'s cover contract from the Build 16 review, with two changes sent back in its thread.
+
+| Choice | Now | Alternatives |
+|---|---|---|
+| Natural cover | trees drawn below full size keep 1.0 m dry, the rest 1.8 m | the exact crown of each model |
+| Where things go | into a trunk, on the side you stand: four sides | anywhere, or a free frame |
+| Shape | wedged out above head height, so the roof matches the dry patch | leaning to the ground (would cut through whoever stands under) |
+| Rules | stiff things stay by themselves; floppy ones need a bare support; what sheds water keeps dry | recipes (rejected) |
+| Dry patch | 0.75 m radius, one person | larger, two people |
+| Taking a support | what rested on it falls where it is | refuse |
+| Who builds | only the person you lead; anyone uses it | people trying it themselves (later) |
+| Nowhere to set a thing down | keep hold, drink or sleep anyway | put off the need |
+| Saved things | the saved list is exact; an unknown kind refuses the save | merge (was) |
+
+Save: each wedged thing keeps its tree and side. The first save over a Build 16 world copies it to
+`world.json.before-17`. Build 16 can load a Build 17 world, but sees the things lying on the ground.

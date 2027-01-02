@@ -20,10 +20,13 @@ var events: Array[Dictionary] = []
 var landmarks: Array[Dictionary] = []
 ## Trunks, whose branches keep the rain off. Part of the island, so not saved.
 var trees: Array[Vector2] = []
+## How far each trunk keeps the ground dry, by its position. Also part of the island.
+var crowns := {}
 ## Loose things that can be picked up, each one thing with its own id:
-## {"id", "kind", "position", "holder", "by", "moved"}. "holder" is who has it, or empty;
-## "by" and "moved" are who last handled it and when. What someone carries is read from
-## here and nowhere else, so nothing can be in two places.
+## {"id", "kind", "position", "holder", "by", "moved", "slot", "trunk"}. "holder" is who has
+## it, or empty; "by" and "moved" are who last handled it and when. "slot" is the side of
+## "trunk" it is wedged into (0 to 3), or -1. What someone carries and what a roof is made
+## of are read from here and nowhere else, so nothing can be in two places.
 var pieces: Array[Dictionary] = []
 ## Which world this is and what it grew from. A save from before these keeps the ones given
 ## at setup. Every event gets the next number, which is never used again.
@@ -76,13 +79,22 @@ func add_source(id: String, position: Vector2, place := "water") -> Dictionary:
 func add_landmark(id: String, position: Vector2, going: String, doing: String) -> void:
 	landmarks.append({"id": id, "position": position, "going": going, "doing": doing})
 
-func add_tree(at: Vector2) -> void:
+func add_tree(at: Vector2, dry := Tuning.CANOPY) -> void:
 	trees.append(at)
+	crowns[at] = dry
 	cover_changed()
 
+## Whatever was wedged into it comes down where it was.
 func remove_tree(at: Vector2) -> void:
 	trees.erase(at)
+	crowns.erase(at)
+	for thing in pieces:
+		if thing.slot >= 0 and thing.trunk == at:
+			thing.slot = -1
 	cover_changed()
+
+func dry_round(trunk: Vector2) -> float:
+	return crowns.get(trunk, Tuning.CANOPY)
 
 ## Somewhere dry appeared or went, so a search that found nothing is worth making again.
 func cover_changed() -> void:
@@ -90,7 +102,7 @@ func cover_changed() -> void:
 		p.retry_at = 0
 
 func add_piece(id: String, kind: String, position: Vector2) -> Dictionary:
-	var made := {"id": id, "kind": kind, "position": position, "holder": "", "by": "", "moved": 0}
+	var made := {"id": id, "kind": kind, "position": position, "holder": "", "by": "", "moved": 0, "slot": -1, "trunk": Vector2.ZERO}
 	pieces.append(made)
 	return made
 
@@ -110,15 +122,24 @@ func held_by(id: String) -> Dictionary:
 static func piece_name(kind: String) -> String:
 	return Tuning.PIECES[kind].name if Tuning.PIECES.has(kind) else "something"
 
-## One hand, one thing, and it must be free and within reach. The same for anyone.
+## One hand, one thing, and it must be free and within reach. The same for anyone. Taking
+## a support brings down whatever was resting on it.
 func pick_up(p: Dictionary, id: String) -> bool:
 	var thing := piece(id)
 	if thing.is_empty() or thing.holder != "" or not held_by(p.id).is_empty():
 		return false
 	if p.position.distance_to(thing.position) > REACH or not _open_between(p.position, thing.position):
 		return false
+	var resting := _resting_on(thing)
+	var was_up: bool = thing.slot >= 0
+	thing.slot = -1
 	thing.holder = p.id
 	_handled(p, thing, "picked_up", "by hand")
+	for other in resting:
+		other.slot = -1
+		_handled(p, other, "fell", "support taken")
+	if was_up:
+		cover_changed()
 	return true
 
 ## Laid at "at" if that is in reach and open ground, otherwise at their feet. Nothing is
@@ -141,9 +162,106 @@ func _handled(p: Dictionary, thing: Dictionary, type: String, cause: String) -> 
 	thing.moved = minute
 	_record(p, type, thing.id, 0, 0, cause, {"kind": thing.kind, "where": _where(p.position)})
 
-## Drinking, eating and lying down to sleep take both hands.
+## Drinking, eating and lying down to sleep take both hands. Set it at their feet, or on
+## open ground beside them. With truly nowhere for it they keep hold, and see to
+## themselves anyway: a stick never stands between a person and a drink.
 func _free_hands(p: Dictionary) -> void:
-	put_down(p, p.position, "hands needed")
+	if held_by(p.id).is_empty() or put_down(p, p.position, "hands needed"):
+		return
+	for reach in [0.8, 1.4]:
+		for i in 8:
+			if put_down(p, p.position + Vector2.from_angle(TAU * i / 8.0) * reach, "hands needed"):
+				return
+
+# ---- Roofs ------------------------------------------------------------------
+
+static func slot_dir(slot: int) -> Vector2:
+	return [Vector2(0, -1), Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0)][slot]
+
+## The middle of the ground under one side of a trunk.
+static func slot_point(trunk: Vector2, slot: int) -> Vector2:
+	return trunk + slot_dir(slot) * Tuning.ROOF_OUT
+
+## Which side of a trunk a spot is on.
+static func side_of(trunk: Vector2, from: Vector2) -> int:
+	var d := from - trunk
+	if absf(d.x) > absf(d.y):
+		return 1 if d.x > 0 else 3
+	return 2 if d.y > 0 else 0
+
+## Everything wedged into one side of one trunk.
+func in_slot(trunk: Vector2, slot: int) -> Array:
+	return pieces.filter(func(o): return o.slot == slot and o.trunk == trunk)
+
+## Whether this thing, as it is now, keeps the ground under it dry.
+func is_roof(thing: Dictionary) -> bool:
+	return thing.slot >= 0 and Tuning.PIECES[thing.kind].sheds
+
+## The floppy things that would fall if this one were taken away.
+func _resting_on(thing: Dictionary) -> Array:
+	if thing.slot < 0 or not _is_support(thing.kind):
+		return []
+	return in_slot(thing.trunk, thing.slot).filter(func(o): return not Tuning.PIECES[o.kind].stiff)
+
+static func _is_support(kind: String) -> bool:
+	return Tuning.PIECES[kind].stiff and not Tuning.PIECES[kind].sheds
+
+## What wedging the thing in their hands into a tree here would do: {verb, text, trunk,
+## slot, position}. "wedge" puts it up; "try" is a floppy thing with nothing to hold it.
+## Empty with empty hands, no tree in reach, or no room on that side.
+func roof_offer(p: Dictionary) -> Dictionary:
+	var held := held_by(p.id)
+	if held.is_empty():
+		return {}
+	var trunk := Vector2.INF
+	var nearest := Tuning.ROOF_REACH
+	for t in trees:
+		var gap: float = p.position.distance_to(t)
+		if gap <= nearest:
+			trunk = t
+			nearest = gap
+	if trunk == Vector2.INF:
+		return {}
+	var slot := side_of(trunk, p.position)
+	var at := slot_point(trunk, slot)
+	if not _open_between(p.position, at):
+		return {}
+	var there := in_slot(trunk, slot)
+	var what := piece_name(held.kind)
+	var tree := "small tree" if dry_round(trunk) < Tuning.CANOPY else "big tree"
+	var offer := {"verb": "wedge", "text": "Wedge the %s into this %s" % [what, tree], "trunk": trunk, "slot": slot, "position": at}
+	if not Tuning.PIECES[held.kind].stiff:
+		if there.is_empty():
+			offer.verb = "try"
+			offer.text = "Hold the %s up here (nothing to rest it on)" % what
+		elif there.size() == 1 and _is_support(there[0].kind):
+			offer.text = "Lay the %s on the %s" % [what, piece_name(there[0].kind)]
+		else:
+			return {}
+	elif not there.is_empty():
+		return {}
+	return offer
+
+## Put what they hold up into a tree, on the side they are standing.
+func wedge(p: Dictionary) -> bool:
+	var offer := roof_offer(p)
+	if offer.is_empty() or offer.verb != "wedge":
+		return false
+	var thing := held_by(p.id)
+	thing.holder = ""
+	thing.position = offer.position
+	thing.trunk = offer.trunk
+	thing.slot = offer.slot
+	_handled(p, thing, "placed", "by hand")
+	cover_changed()
+	return true
+
+## A floppy thing held up with nothing under it ends up on the ground, and they know it.
+func _slide_off(p: Dictionary, at: Vector2) -> void:
+	var thing := held_by(p.id)
+	thing.holder = ""
+	thing.position = at
+	_handled(p, thing, "slid_off", "nothing under it")
 
 ## What the person being led could do with their hands here: {piece, verb, text}. Empty
 ## when there is nothing to do, or they are busy.
@@ -153,27 +271,40 @@ func hands_offer() -> Dictionary:
 		return {}
 	var held := held_by(p.id)
 	if not held.is_empty():
+		var roof := roof_offer(p)
+		if not roof.is_empty():
+			roof.piece = held.id
+			return roof
 		return {"piece": held.id, "verb": "put down", "text": "Put down the " + piece_name(held.kind)}
 	var best := {}
 	var best_gap := INF
 	for thing in pieces:
 		var gap: float = p.position.distance_to(thing.position)
-		if thing.holder != "" or gap > REACH or gap > best_gap or (gap == best_gap and thing.id > best.id):
+		# What holds something else up is not offered while the thing on top can be.
+		if thing.holder != "" or gap > REACH or gap > best_gap or (gap == best_gap and thing.id > best.id) or not _resting_on(thing).is_empty():
 			continue
 		if _open_between(p.position, thing.position):
 			best = thing
 			best_gap = gap
 	if best.is_empty():
 		return {}
-	return {"piece": best.id, "verb": "pick up", "text": "Pick up the " + piece_name(best.kind)}
+	var verb := "Take down the " if best.slot >= 0 else "Pick up the "
+	return {"piece": best.id, "verb": "pick up", "text": verb + piece_name(best.kind)}
 
-## The person being led picks up, or puts down at "ahead".
+## The person being led picks up, wedges up, or puts down at "ahead".
 func use_hands(ahead: Vector2) -> bool:
 	var offer := hands_offer()
 	if offer.is_empty():
 		return false
-	if offer.verb == "pick up":
-		return pick_up(_led(), offer.piece)
+	match offer.verb:
+		"pick up":
+			return pick_up(_led(), offer.piece)
+		"wedge":
+			return wedge(_led())
+		"try":
+			_slide_off(_led(), offer.position)
+			use_note = "It slid off. Nothing there to hold it up"
+			return true
 	if put_down(_led(), ahead):
 		return true
 	use_note = "Not here: it would be lost"
@@ -191,9 +322,20 @@ func is_raining() -> bool:
 	var spell := rain_spell(day())
 	return minute >= spell.x and minute < spell.y
 
-## Dry under a tree.
+## Dry under a tree or under a roof someone put up. The one test for both.
 func covered(at: Vector2) -> bool:
-	return trees.any(func(t): return at.distance_squared_to(t) <= Tuning.CANOPY * Tuning.CANOPY)
+	for t in trees:
+		var dry: float = crowns.get(t, Tuning.CANOPY)
+		if at.distance_squared_to(t) <= dry * dry:
+			return true
+	return not roof_over(at).is_empty()
+
+## The roof a spot is under, or empty.
+func roof_over(at: Vector2) -> Dictionary:
+	for thing in pieces:
+		if is_roof(thing) and at.distance_squared_to(thing.position) <= Tuning.ROOF_DRY * Tuning.ROOF_DRY:
+			return thing
+	return {}
 
 ## Move time forward. Whole minutes are processed one at a time so nothing is skipped.
 func advance(game_minutes: float) -> void:
@@ -421,10 +563,19 @@ func event_text(e: Dictionary, viewer := "") -> String:
 			if viewer == e.person:
 				return did.left(1).to_upper() + did.substr(1)
 			return "%s %s" % [_name_of(e.person), did]
-		"sheltered":
+		"placed", "slid_off", "fell":
+			var what := piece_name(e.get("kind", ""))
+			var did: String = {"placed": "put a %s up in a tree", "slid_off": "held up a %s with nothing under it; it slid off",
+				"fell": "saw a %s fall when its support was taken"}[e.type] % what
+			did += where
 			if viewer == e.person:
-				return "Took shelter under a tree"
-			return "%s took shelter under a tree" % _name_of(e.person)
+				return did.left(1).to_upper() + did.substr(1)
+			return "%s %s" % [_name_of(e.person), did]
+		"sheltered":
+			var under := "a roof of leaf or bark" if e.source == "roof" else "a tree"
+			if viewer == e.person:
+				return "Took shelter under " + under
+			return "%s took shelter under %s" % [_name_of(e.person), under]
 	return String(e.type).capitalize()
 
 ## The last few things that happened to one person, newest first.
@@ -635,18 +786,24 @@ func _live(p: Dictionary) -> void:
 		else:
 			_pass_time(p)
 
-## Make for a dry spot under a nearby tree, one nobody else is standing on. The nearest
-## few trees are tried, closest first. False if there is no way to any of them.
+## Make for a dry spot under a nearby tree or roof, one nobody else is standing on. The
+## nearest few are tried, closest first. False if there is no way to any of them.
 func _seek_shelter(p: Dictionary) -> bool:
-	var near := trees.filter(func(t): return p.position.distance_to(t) <= Tuning.SHELTER_SEARCH)
+	var near := []
+	for t in trees:
+		if p.position.distance_to(t) <= Tuning.SHELTER_SEARCH:
+			near.append({"at": t, "what": "tree", "ring": dry_round(t) * 0.7})
+	for thing in pieces:
+		if is_roof(thing) and p.position.distance_to(thing.position) <= Tuning.SHELTER_SEARCH:
+			near.append({"at": thing.position, "what": "roof", "ring": 0.0})
 	near.sort_custom(func(a, b):
-		var x: float = p.position.distance_squared_to(a)
-		var y: float = p.position.distance_squared_to(b)
-		return x < y if x != y else a < b)
-	for tree: Vector2 in near.slice(0, 6):
+		var x: float = p.position.distance_squared_to(a.at)
+		var y: float = p.position.distance_squared_to(b.at)
+		return x < y if x != y else a.at < b.at)
+	for place in near.slice(0, 6):
 		var spots := []
-		for i in 8:
-			var at: Vector2 = tree + Vector2.from_angle(TAU * i / 8.0) * (Tuning.CANOPY * 0.7)
+		for i in (8 if place.ring > 0.0 else 1):
+			var at: Vector2 = place.at + Vector2.from_angle(TAU * i / 8.0) * float(place.ring)
 			if not people.any(func(o): return o.id != p.id and (o.position.distance_to(at) < 0.8 or (o.need == "shelter" and o.spot.distance_to(at) < 0.8))):
 				spots.append(at)
 		spots.sort_custom(func(a, b): return p.position.distance_squared_to(a) < p.position.distance_squared_to(b))
@@ -656,7 +813,7 @@ func _seek_shelter(p: Dictionary) -> bool:
 				continue
 			_set_idle(p)
 			p.need = "shelter"
-			p.target = "tree"
+			p.target = place.what
 			p.why = "rain"
 			p.spot = at
 			p.path = path
@@ -983,6 +1140,15 @@ func _piece_lines(id: String) -> Array[String]:
 	lines.append(Tuning.PIECES[thing.kind].look)
 	if thing.holder != "":
 		lines.append("%s is carrying it" % _name_of(thing.holder))
+	elif thing.slot >= 0:
+		lines.append("Wedged into a tree")
+		if is_roof(thing):
+			lines.append("Keeps the rain off the ground under it")
+		elif in_slot(thing.trunk, thing.slot).any(func(o): return is_roof(o)):
+			lines.append("Holds up a roof")
+		else:
+			lines.append("Keeps no rain off by itself")
+		lines.append("A small tree, which keeps little off by itself" if dry_round(thing.trunk) < Tuning.CANOPY else "A big tree, which already keeps most of that ground dry")
 	else:
 		var where := _where(thing.position)
 		lines.append("Lying " + (where if where != "" else "on the ground"))
@@ -1020,10 +1186,12 @@ func to_dict() -> Dictionary:
 		if thing.holder != "":
 			at = _person(thing.holder).get("position", at)
 		saved_pieces.append({"id": thing.id, "kind": thing.kind, "x": at.x, "z": at.y,
-			"holder": thing.holder, "by": thing.by, "moved": thing.moved})
+			"holder": thing.holder, "by": thing.by, "moved": thing.moved, "slot": thing.slot})
+		if thing.slot >= 0:
+			saved_pieces[-1].merge({"tx": thing.trunk.x, "tz": thing.trunk.y})
 	return {"version": SAVE_VERSION, "minute": minute, "people": saved_people, "sources": saved_sources, "pieces": saved_pieces,
 		"events": events.duplicate(true), "world_id": world_id, "seed": seed_value, "next_event": next_event,
-		"met": met.duplicate(), "knows": knows.duplicate(true)}
+		"met": met.duplicate(), "knows": knows.duplicate(true), "roofs": 1}
 
 ## Applies a save on top of a freshly set up world. Returns false, changing nothing, if it is not usable.
 ## What someone was doing carries on, along the same route if the save has one. Saves from
@@ -1034,6 +1202,9 @@ func apply_dict(data: Variant) -> bool:
 	possessed = ""
 	minute = int(data.get("minute", START_MINUTE))
 	_restock(data.get("sources", []))
+	# Before the people: whether their cover is still there depends on the roofs.
+	if data.has("pieces"):
+		_replace_pieces(data.pieces)
 	for entry in data.people:
 		for p in people:
 			if p.id != entry.id:
@@ -1046,7 +1217,6 @@ func apply_dict(data: Variant) -> bool:
 			p.home = Vector2(entry.get("home_x", p.home.x), entry.get("home_z", p.home.y))
 			p.retry_at = clampi(int(entry.get("retry_at", 0)), 0, minute + Tuning.SHELTER_RETRY)
 			_resume(p, entry)
-	_replace_pieces(data.get("pieces", []))
 	world_id = data.get("world_id", world_id)
 	seed_value = int(data.get("seed", seed_value))
 	met.clear()
@@ -1148,35 +1318,61 @@ func _is_usable(data: Variant) -> bool:
 		return false
 	return _are_memories(data.get("knows", {}))
 
-## Every piece is somewhere, held by nobody or by one saved person, who holds only it.
+## Every piece is a kind this game knows, somewhere, held by nobody or by one saved person
+## who holds only it. A side of a trunk holds one stiff thing, or a support with one
+## floppy thing on it.
 static func _are_pieces(list: Variant, saved_people: Array) -> bool:
-	if not _records(list, ["id", "x", "z"]):
+	if not _records(list, ["id", "kind", "x", "z"]):
 		return false
 	var ids := saved_people.map(func(p): return p.id)
 	var holders := {}
+	var sides := {}
 	for entry in list:
-		if not _all_numbers(entry, ["x", "z", "moved"]) or not _all_text(entry, ["kind", "holder", "by"]):
+		if not _all_numbers(entry, ["x", "z", "moved", "slot", "tx", "tz"]) or not _all_text(entry, ["kind", "holder", "by"]):
+			return false
+		if not Tuning.PIECES.has(entry.kind):
 			return false
 		var holder: String = entry.get("holder", "")
 		if holder != "":
 			if not ids.has(holder) or holders.has(holder):
 				return false
 			holders[holder] = true
+		var slot: float = entry.get("slot", -1)
+		if slot != floorf(slot) or slot < -1 or slot > 3:
+			return false
+		if slot >= 0:
+			if holder != "" or not entry.has_all(["tx", "tz"]):
+				return false
+			var side := "%.1f %.1f %d" % [entry.tx, entry.tz, int(slot)]
+			sides[side] = sides.get(side, []) + [entry.kind]
+	for kinds in sides.values():
+		var floppy: Array = kinds.filter(func(k): return not Tuning.PIECES[k].stiff)
+		var stiff: Array = kinds.filter(func(k): return Tuning.PIECES[k].stiff)
+		if stiff.size() != 1 or floppy.size() > 1 or (floppy.size() == 1 and not _is_support(stiff[0])):
+			return false
 	return true
 
-## Saves from before there were things to pick up leave them where the island put them.
-## One this world does not know is kept, as long as it is a kind that can be drawn.
+## The saved list is the whole truth: exactly those things, however many. A save from before
+## there were any has no list, and leaves them where the island put them.
 func _replace_pieces(saved: Array) -> void:
+	pieces.clear()
 	for entry in saved:
-		var thing := piece(entry.id)
-		if thing.is_empty():
-			if not Tuning.PIECES.has(entry.get("kind", "")):
-				continue
-			thing = add_piece(entry.id, entry.kind, Vector2.ZERO)
-		thing.position = Vector2(entry.x, entry.z)
+		var thing := add_piece(entry.id, entry.kind, Vector2(entry.x, entry.z))
 		thing.holder = entry.get("holder", "")
 		thing.by = entry.get("by", "")
 		thing.moved = int(entry.get("moved", 0))
+		var slot := int(entry.get("slot", -1))
+		if slot < 0:
+			continue
+		# A roof whose tree is not on this island has come down; the thing is not lost.
+		var saved_trunk := Vector2(entry.tx, entry.tz)
+		for t in trees:
+			if t.distance_to(saved_trunk) < 0.05:
+				thing.slot = slot
+				thing.trunk = t
+				thing.position = slot_point(t, slot)
+				break
+	cover_changed()
 
 static func _are_memories(all: Variant) -> bool:
 	if not all is Dictionary:
