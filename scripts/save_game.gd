@@ -8,6 +8,9 @@ var path := "user://world.json"
 var blocked := ""
 ## How a file is moved aside. Tests replace it to make the move fail.
 var move := func(from: String, to: String) -> int: return DirAccess.rename_absolute(from, to)
+## How the old world is copied and then removed when starting over. Replaced by tests too.
+var copy := func(from: String, to: String) -> int: return DirAccess.copy_absolute(from, to)
+var remove := func(file_path: String) -> int: return DirAccess.remove_absolute(file_path)
 
 func write(data: Dictionary) -> bool:
 	if blocked != "":
@@ -18,13 +21,15 @@ func write(data: Dictionary) -> bool:
 	file.store_string(JSON.stringify(data))
 	file.close()
 	if FileAccess.file_exists(path):
-		# A world saved before events had numbers is copied once, as it was, since an older
-		# build cannot read what this one writes.
-		var before := path + ".before-13"
+		# A world saved by an earlier build is copied once, as it was, since that build may
+		# not read what this one writes: before event numbers (13), or before memories (14).
 		var old := parse(path)
-		if not old.is_empty() and not old.has("next_event") and data.has("next_event") and not FileAccess.file_exists(before):
-			if DirAccess.copy_absolute(path, before) != OK:
-				return false
+		for added in [["next_event", ".before-13"], ["knows", ".before-14"]]:
+			if not old.is_empty() and data.has(added[0]) and not old.has(added[0]):
+				var before: String = path + added[1]
+				if not FileAccess.file_exists(before) and DirAccess.copy_absolute(path, before) != OK:
+					return false
+				break
 		DirAccess.copy_absolute(path, path + ".bak")
 	return DirAccess.rename_absolute(path + ".tmp", path) == OK
 
@@ -56,21 +61,34 @@ func parse(file_path: String) -> Dictionary:
 		return json.data
 	return {}
 
-## Starting over keeps the old world in a file, in case that was a mistake. Nothing is
-## removed unless it has been kept. Returns false if the world could not be put away.
+## Starting over keeps the old world in files, in case that was a mistake. Both are copied
+## before either is removed, so wherever this fails the newest world is still the one that
+## loads. Returns false if the world could not be put away.
 func retire() -> bool:
 	if blocked != "":
 		return false
-	var newest := path if FileAccess.file_exists(path) else path + ".bak"
-	# Every world put away keeps its own file: .old, then .old-2 and so on.
+	# Every world put away keeps its own pair: .old, then .old-2 and so on.
 	var kept := path + ".old"
 	var n := 2
-	while FileAccess.file_exists(kept):
+	while FileAccess.file_exists(kept) or FileAccess.file_exists(kept + ".bak"):
 		kept = "%s.old-%d" % [path, n]
 		n += 1
-	if FileAccess.file_exists(newest) and move.call(newest, kept) != OK:
-		return false
-	# The backup goes with it, so the new world never falls back to the old one.
-	if FileAccess.file_exists(path + ".bak") and move.call(path + ".bak", kept + ".bak") != OK:
-		return false
+	var pairs := []
+	if FileAccess.file_exists(path):
+		pairs.append([path, kept])
+		if FileAccess.file_exists(path + ".bak"):
+			pairs.append([path + ".bak", kept + ".bak"])
+	elif FileAccess.file_exists(path + ".bak"):
+		pairs.append([path + ".bak", kept])
+	for pair in pairs:
+		if copy.call(pair[0], pair[1]) != OK:
+			# These names were free a moment ago, so only half-made copies are cleared away.
+			for made in pairs:
+				DirAccess.remove_absolute(made[1])
+			return false
+	# The backup goes first: while the newest file is there, it is what loads.
+	pairs.reverse()
+	for pair in pairs:
+		if remove.call(pair[0]) != OK:
+			return false
 	return true

@@ -25,6 +25,9 @@ var seed_value := 0
 var next_event := 1
 ## "a|b" (ids in order) to the minute those two last noticed each other.
 var met := {}
+## What each person remembers of others, one direction at a time: knows[who][whom] is
+## {"event", "minute", "where", "hailed"}. Its own facts, so it outlives the event history.
+var knows := {}
 ## Given (from, to), returns points to walk through. Empty means no way there.
 var find_path := func(from: Vector2, to: Vector2) -> PackedVector2Array: return PackedVector2Array([from, to])
 
@@ -51,7 +54,7 @@ func age(person: Dictionary) -> int:
 
 func add_person(id: String, person_name: String, birth_day: int, position: Vector2, thirst: int, hunger := 0, tiredness := 0) -> Dictionary:
 	var p := {"id": id, "name": person_name, "birth_day": birth_day, "position": position, "thirst": thirst,
-		"hunger": hunger, "tiredness": tiredness, "slept_from": 0, "why": "", "activity": "idle", "need": "", "target": "", "path": PackedVector2Array(), "timer": 0, "home": position}
+		"hunger": hunger, "tiredness": tiredness, "slept_from": 0, "why": "", "activity": "idle", "need": "", "target": "", "path": PackedVector2Array(), "timer": 0, "home": position, "hail_to": "", "hail_left": 0}
 	people.append(p)
 	return p
 
@@ -96,6 +99,7 @@ func step() -> void:
 		_live(p)
 	_greetings()
 	_notice_each_other()
+	_hail_the_familiar()
 
 ## Who acts first within a minute, which decides ties such as the last serving: whoever
 ## needs what they are after more, then by id. The order of the list never matters.
@@ -198,9 +202,61 @@ func _where(at: Vector2) -> String:
 			return "at the water's edge" if l.id == "shore" else "by the trees"
 	return ""
 
+## Remembering changes what someone does: with nothing pressing they stop and wave to a
+## person they have met, who need not stop or even notice. A stranger just goes by.
+func _hail_the_familiar() -> void:
+	for p in _by_urgency():
+		if p.hail_left > 0 or not knows.has(p.id) or not _can_meet(p) or not _willing(p):
+			continue
+		var best := {}
+		var best_gap := INF
+		for other in people:
+			if other.id == p.id or other.id == possessed or other.activity == "sleeping" or not knows[p.id].has(other.id):
+				continue
+			var memory: Dictionary = knows[p.id][other.id]
+			if minute - int(memory.minute) < Tuning.HAIL_AFTER or (memory.hailed > 0 and minute - int(memory.hailed) < Tuning.HAIL_AGAIN):
+				continue
+			var gap: float = p.position.distance_to(other.position)
+			if gap > Tuning.NOTICE or gap > best_gap or (gap == best_gap and other.id > best.id):
+				continue
+			if _clear_between(p.position, other.position, Tuning.NOTICE * 1.5):
+				best = other
+				best_gap = gap
+		if not best.is_empty():
+			knows[p.id][best.id].hailed = minute
+			_start_hail(p, best)
+			_record_meeting("hailed", p, best)
+
+func _start_hail(p: Dictionary, other: Dictionary) -> void:
+	p.hail_to = other.id
+	p.hail_left = Tuning.HAIL_MINUTES
+
+func _stop_hail(p: Dictionary) -> void:
+	p.hail_to = ""
+	p.hail_left = 0
+
+func _remember(who: String, whom: String, e: Dictionary) -> void:
+	if not knows.has(who):
+		knows[who] = {}
+	var hailed: int = knows[who].get(whom, {}).get("hailed", 0)
+	knows[who][whom] = {"event": e.id, "minute": e.minute, "where": e.get("where", ""), "hailed": hailed}
+
+## A greeting is remembered by both; a nod only by whoever gave it, since the other may
+## not have seen. A wave teaches nobody anything new.
+func _remember_meeting(e: Dictionary) -> void:
+	if e.type in ["greeted", "acknowledged"]:
+		_remember(e.person, e.other, e)
+	if e.type == "greeted":
+		_remember(e.other, e.person, e)
+
 func _record_meeting(type: String, p: Dictionary, other: Dictionary) -> void:
-	_add_event({"minute": minute, "person": p.id, "other": other.id, "type": type, "source": "",
-		"where": _where(p.position), "x": snappedf(p.position.x, 0.01), "z": snappedf(p.position.y, 0.01)})
+	var event := {"minute": minute, "person": p.id, "other": other.id, "type": type, "source": "",
+		"where": _where(p.position), "x": snappedf(p.position.x, 0.01), "z": snappedf(p.position.y, 0.01)}
+	_add_event(event)
+	_remember_meeting(event)
+	# A nod to someone who goes on is seen, like a wave.
+	if type == "acknowledged":
+		_start_hail(p, other)
 
 ## An event in plain words, as seen from one of the people in it ("" for an onlooker).
 func event_text(e: Dictionary, viewer := "") -> String:
@@ -218,6 +274,10 @@ func event_text(e: Dictionary, viewer := "") -> String:
 			if viewer != "":
 				return "%s nodded%s, and they did not stop" % [_name_of(e.person), where]
 			return "%s nodded to %s%s" % [_name_of(e.person), _name_of(e.get("other", "")), where]
+		"hailed":
+			if viewer == e.person:
+				return "Waved to %s%s" % [_name_of(e.get("other", "")), where]
+			return "%s waved to %s%s" % [_name_of(e.person), _name_of(e.get("other", "")), where]
 	return String(e.type).capitalize()
 
 ## The last few things that happened to one person, newest first.
@@ -225,7 +285,8 @@ func recent_lines(id: String, count := 3) -> Array[String]:
 	var lines: Array[String] = []
 	for i in range(events.size() - 1, -1, -1):
 		var e: Dictionary = events[i]
-		if e.person == id or e.get("other", "") == id:
+		# Being waved at is not something they necessarily saw.
+		if e.person == id or (e.get("other", "") == id and e.type != "hailed"):
 			lines.append("%s: %s" % [event_text(e, id), time_text(e.minute)])
 			if lines.size() == count:
 				break
@@ -368,6 +429,7 @@ func _set_idle(p: Dictionary) -> void:
 	p.why = ""
 	p.timer = 0
 	p.path = PackedVector2Array()
+	_stop_hail(p)
 
 func is_night() -> bool:
 	var hour := (minute % MINUTES_PER_DAY) / 60.0
@@ -380,6 +442,9 @@ func _live(p: Dictionary) -> void:
 	if p.id == possessed:
 		_use_by_hand(p)
 		return
+	# A need, bedtime or sleep comes before waving.
+	if p.hail_left > 0 and not _can_meet(p):
+		_stop_hail(p)
 	if p.activity == "sleeping":
 		_sleep(p)
 	elif NEEDS.has(p.need) and p.activity == NEEDS[p.need].doing:
@@ -402,6 +467,11 @@ func _live(p: Dictionary) -> void:
 			_go_to_bed(p)
 		elif p.activity == "greeting" and unmet == "":
 			pass  # _greetings sees it through for both at once
+		elif p.hail_left > 0:
+			# Stopped to wave. Whatever they were doing waits, and carries on after.
+			p.hail_left -= 1
+			if p.hail_left <= 0:
+				_stop_hail(p)
 		elif p.activity == "going home":
 			_walk(p)
 		elif unmet != "":
@@ -638,6 +708,12 @@ func need_text(p: Dictionary) -> String:
 
 ## Why they are doing what they are doing, in plain words. Empty when there is nothing to explain.
 func why_text(p: Dictionary) -> String:
+	if p.hail_left > 0:
+		var memory: Dictionary = knows.get(p.id, {}).get(p.hail_to, {})
+		if memory.is_empty() or minute - int(memory.minute) <= Tuning.HAIL_MINUTES:
+			return "Because %s went by" % _name_of(p.hail_to)
+		var where: String = memory.where
+		return "Because they remember meeting %s%s (%s)" % [_name_of(p.hail_to), " " + where if where != "" else "", time_text(memory.minute)]
 	if p.need == "rest" or p.activity == "sleeping":
 		return "Because they are worn out" if p.why == "exhausted" else "Because it is night and they are tired"
 	if NEEDS.has(p.need):
@@ -708,18 +784,18 @@ func to_dict() -> Dictionary:
 	for p in people:
 		saved_people.append({"id": p.id, "name": p.name, "birth_day": p.birth_day, "thirst": p.thirst, "hunger": p.hunger,
 			"tiredness": p.tiredness, "slept_from": p.slept_from, "why": p.why, "activity": p.activity, "need": p.need,
-			"target": p.target, "timer": p.timer, "x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y,
+			"target": p.target, "timer": p.timer, "hail_to": p.hail_to, "hail_left": p.hail_left, "x": p.position.x, "z": p.position.y, "home_x": p.home.x, "home_z": p.home.y,
 			"path": Array(p.path).map(func(v: Vector2): return [v.x, v.y])})
 		if p.id == possessed:
 			# Neither who was leading them nor a half-finished meal is kept.
-			saved_people[-1].merge({"activity": "idle", "need": "", "target": "", "why": "", "timer": 0}, true)
+			saved_people[-1].merge({"activity": "idle", "need": "", "target": "", "why": "", "timer": 0, "hail_to": "", "hail_left": 0}, true)
 	var saved_sources := []
 	for s in sources:
 		if s.has("stock"):
 			saved_sources.append({"id": s.id, "stock": s.stock, "regrow_at": s.regrow_at})
 	return {"version": SAVE_VERSION, "minute": minute, "people": saved_people, "sources": saved_sources,
 		"events": events.duplicate(true), "world_id": world_id, "seed": seed_value, "next_event": next_event,
-		"met": met.duplicate()}
+		"met": met.duplicate(), "knows": knows.duplicate(true)}
 
 ## Applies a save on top of a freshly set up world. Returns false, changing nothing, if it is not usable.
 ## What someone was doing carries on, along the same route if the save has one. Saves from
@@ -754,6 +830,18 @@ func apply_dict(data: Variant) -> bool:
 		e.id = int(e.get("id", next_event))
 		next_event = e.id + 1
 		events.append(e)
+	knows.clear()
+	if data.has("knows"):
+		for who in data.knows:
+			knows[who] = {}
+			for whom in data.knows[who]:
+				var memory: Dictionary = data.knows[who][whom]
+				knows[who][whom] = {"event": int(memory.event), "minute": int(memory.minute), "where": memory.where, "hailed": int(memory.hailed)}
+	else:
+		# A world saved before memories: they remember the meetings still in its history.
+		for e in events:
+			if e.has("other"):
+				_remember_meeting(e)
 	next_event = maxi(next_event, int(data.get("next_event", 1)))
 	return true
 
@@ -786,9 +874,9 @@ func _is_usable(data: Variant) -> bool:
 	if not _records(data.get("people"), ["id", "x", "z"]) or not _records(data.get("sources", []), ["id", "stock", "regrow_at"]):
 		return false
 	for entry in data.people:
-		if not _all_numbers(entry, ["x", "z", "home_x", "home_z", "birth_day", "thirst", "hunger", "tiredness", "slept_from", "timer"]):
+		if not _all_numbers(entry, ["x", "z", "home_x", "home_z", "birth_day", "thirst", "hunger", "tiredness", "slept_from", "timer", "hail_left"]):
 			return false
-		if entry.get("timer", 0) < 0 or not _all_text(entry, ["activity", "need", "target", "why"]) or not entry.get("path", []) is Array:
+		if entry.get("timer", 0) < 0 or not _all_text(entry, ["activity", "need", "target", "why", "hail_to"]) or not entry.get("path", []) is Array:
 			return false
 		for point in entry.get("path", []):
 			if not point is Array or point.size() != 2 or not point.all(_is_number):
@@ -803,18 +891,32 @@ func _is_usable(data: Variant) -> bool:
 		if not e is Dictionary or not e.has_all(["minute", "person", "type", "source"]):
 			return false
 		# What else an event must hold depends on what it records.
-		if not e.has_all(["other"] if str(e.type) in ["greeted", "acknowledged"] else ["before", "after"]):
+		if not e.has_all(["other"] if str(e.type) in ["greeted", "acknowledged", "hailed"] else ["before", "after"]):
 			return false
 		if not _all_numbers(e, ["minute", "before", "after", "id"]) or not _all_text(e, ["person", "other", "type", "source", "where"]):
 			return false
 		var id := int(e.get("id", last_id + 1))
-		if id <= last_id:
+		if id <= last_id or (e.has("id") and e.id != id):
 			return false
 		last_id = id
 	if not _all_numbers(data, ["seed", "next_event"]) or not _all_text(data, ["world_id"]):
 		return false
 	if not data.get("met", {}) is Dictionary or not data.get("met", {}).values().all(_is_number):
 		return false
+	return _are_memories(data.get("knows", {}))
+
+static func _are_memories(all: Variant) -> bool:
+	if not all is Dictionary:
+		return false
+	for who in all:
+		if not all[who] is Dictionary:
+			return false
+		for whom in all[who]:
+			var m: Variant = all[who][whom]
+			if who == whom or not m is Dictionary or not m.has_all(["event", "minute", "where", "hailed"]):
+				return false
+			if not _all_numbers(m, ["event", "minute", "hailed"]) or not m.where is String:
+				return false
 	return true
 
 ## Saves from before berries ran out have no stock: those bushes start full.
@@ -838,6 +940,8 @@ func _resume(p: Dictionary, entry: Dictionary) -> void:
 	p.target = String(entry.get("target", ""))
 	p.why = String(entry.get("why", ""))
 	p.timer = int(entry.get("timer", 0))
+	p.hail_to = String(entry.get("hail_to", ""))
+	p.hail_left = clampi(int(entry.get("hail_left", 0)), 0, Tuning.HAIL_MINUTES)
 	p.path = PackedVector2Array()
 	var goal: Variant = null
 	if p.need == "rest" and p.activity != "sleeping":

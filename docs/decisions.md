@@ -149,3 +149,22 @@ needs that copy.
 
 Counted on the island from a fresh world, 10 game days, two people: 12 greetings, all by the berry bush,
 no one-sided nods.
+
+## Build 14: remembering people (all provisional)
+
+Contract proposed by ChatGPT (Dot) in the Build 13 review.
+
+| Choice | Now | Alternatives |
+|---|---|---|
+| What is remembered | per direction: which meeting, when, where; kept apart from the 500-event history | impressions, feelings |
+| Who remembers | both after a greeting; only the one who nodded after a nod; a wave adds nothing | the one nodded at too |
+| What it changes | with nothing pressing and not tired, they stop 3 game minutes, turn and wave; what they were doing carries on after | walk over, share, help |
+| Who is waved at | anyone awake they remember, within 5 m with a way between; they need not stop; not the person you lead | only people on errands |
+| How often | from 60 game minutes after meeting, and not again to the same person for 120 | per temperament |
+| Record | only for the one who waved | the other too, if they saw |
+| Nod to someone tired | now drawn with the same wave | a separate head nod |
+| New World | both files are copied, then removed, so a failure leaves the newest world loading | |
+
+Save: the file holds `knows`. A save from before it takes memories from the meetings still in its
+history. The first save over a Build 13 world copies it to `world.json.before-14`. **Build 13 and earlier
+cannot read a save that holds a wave.**

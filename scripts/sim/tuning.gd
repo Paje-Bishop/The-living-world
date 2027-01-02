@@ -61,6 +61,11 @@ const NOTICE := 5.0
 const GREET_MINUTES := 4
 ## The same two do not do it again for this many game minutes.
 const MEET_AGAIN := 360
+## Someone with nothing pressing stops a moment to wave to a person they remember. The wave
+## (also the nod to someone who does not stop) holds them this many game minutes.
+const HAIL_MINUTES := 3
+const HAIL_AFTER := 60  # game minutes after meeting before it is worth a wave
+const HAIL_AGAIN := 120  # and before they wave to that person again
 
 # ---- Camera and saving ----------------------------------------------------
 ## While following someone the camera looks down at least this steeply (radians).

@@ -138,8 +138,9 @@ func _process(delta: float) -> void:
 	_show_stock()
 	for v in views:
 		v.other = null
+		var facing: String = v.person.hail_to if v.person.hail_left > 0 else v.person.target
 		for o in views:
-			if o != v and o.person.id == v.person.target:
+			if o != v and o.person.id == facing:
 				v.other = o
 		v.refresh(delta * maxf(1.0, pace), running and not held)
 
@@ -198,6 +199,9 @@ func select_next() -> void:
 func describe(v: PersonView) -> String:
 	var p := v.person
 	var doing := String(p.activity)
+	for o in views:
+		if p.hail_left > 0 and o.person.id == p.hail_to:
+			doing = "waving to " + String(o.person.name)
 	var lines := ["%s, %d" % [p.name, state.age(p)], doing.left(1).to_upper() + doing.substr(1)]
 	var why := state.why_text(p)
 	if why != "":

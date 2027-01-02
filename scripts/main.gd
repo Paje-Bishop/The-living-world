@@ -196,7 +196,7 @@ func start_over() -> void:
 	if life.saves.retire():
 		get_tree().reload_current_scene()
 	else:
-		ui.hint.text = "Could not put the old world away, so nothing was changed."
+		ui.hint.text = "Could not put the old world away. You are still in it."
 
 ## Step into the selected person: you walk as them until you let go.
 func possess() -> void:
@@ -330,7 +330,7 @@ func _show_news(delta: float) -> void:
 	for i in range(events.size() - 1, -1, -1):
 		if events[i].id <= _seen_event:
 			break
-		if events[i].type in ["greeted", "acknowledged"]:
+		if events[i].type in ["greeted", "acknowledged", "hailed"]:
 			ui.news.text = life.state.event_text(events[i])
 			_news_left = 7.0
 			break

@@ -17,6 +17,8 @@ Tab (or G) switches view. Esc pauses.
 
 In God View, buttons at the top pause, step and change the speed of time. Click a person for their card, with Follow and Close buttons. Moving the camera yourself stops following. Click the spring or the berry bush (or press B to jump to them) to see who is heading there and who used it last. The bush holds three servings and ripens another every eight game hours; water never runs out. Esc closes a card.
 
+People with nothing pressing stop to greet each other, and later wave to someone they remember meeting.
+
 To walk as someone, open their card and press P or click Possess. P or Tab lets go, and they carry on from where you left them. They get hungry and thirsty while you lead them: stand at the spring or the berry bush and press E to drink or eat. It takes as long as it does for anyone, you stand still until it is done, and P or Tab drops it unfinished. Someone who is eating, drinking or asleep cannot be taken over until they finish.
 
 People walk home and sleep at night. With nothing pressing they sit, look around, or walk to the water's edge or the trees.

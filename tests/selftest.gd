@@ -736,6 +736,183 @@ func _check_idle() -> void:
 	await tap(KEY_TAB)
 
 ## Damaged saves: refused whole, and never overwritten.
+## Two who have met, some hours on, standing apart from the cooldown's point of view.
+func _remembering(gap := 3.0) -> WorldState:
+	var w := _company()
+	for i in Tuning.GREET_MINUTES + 1:
+		w.step()
+	w.advance(Tuning.HAIL_AFTER + 10)
+	w.events.clear()
+	for who in w.knows:
+		for whom in w.knows[who]:
+			w.knows[who][whom].hailed = 0
+	var a: Dictionary = w.people[0]
+	var b: Dictionary = w.people[1]
+	for p in w.people:
+		p.thirst = 0
+		p.hunger = 0
+		p.tiredness = 0
+		p.activity = "idle"
+		p.timer = 0
+	b.position = a.position + Vector2(gap, 0)
+	b.home = b.position
+	return w
+
+## Remembering someone changes what a person does later.
+func _check_memories() -> void:
+	# The same moment twice over; only whether they have met differs.
+	var known := _remembering()
+	var strangers := _remembering()
+	strangers.knows.clear()
+	known.add_source("w", Vector2(40, 0))
+	strangers.add_source("w", Vector2(40, 0))
+	for w in [known, strangers]:
+		w.knows.erase("b")
+		w.people[1].thirst = 70
+		w.step()
+	var a: Dictionary = known.people[0]
+	var b: Dictionary = known.people[1]
+	check(a.hail_left > 0 and a.hail_to == "b" and _hails(known).size() == 1, "someone who remembers him stops to wave")
+	check(strangers.people[0].hail_left == 0 and strangers.events.is_empty(), "someone who does not just carries on")
+	check(b.activity == strangers.people[1].activity and b.position == strangers.people[1].position and b.hail_left == 0,
+		"the one waved at is not held up")
+	check("remember meeting B" in known.why_text(a), "the card says why: " + known.why_text(a))
+	check(known.recent_lines("a")[0].begins_with("Waved to B") and known.recent_lines("b").is_empty(), "only the one who waved records it")
+	var saved := JSON.stringify(known.to_dict())
+	var again := _company()
+	again.add_source("w", Vector2(40, 0))
+	check(again.apply_dict(JSON.parse_string(saved)) and again.people[0].hail_left == a.hail_left, "a save made mid-wave loads")
+	for w in [known, again]:
+		for i in Tuning.HAIL_MINUTES + 2:
+			w.step()
+	check(a.hail_left == 0 and _hails(known).size() == 1 and _hails(again).size() == 1, "the wave ends, and loading does not repeat it")
+
+	var cut := _remembering()
+	cut.step()
+	cut.add_source("w", Vector2(40, 0))
+	cut.people[0].thirst = 70
+	cut.step()
+	check(cut.people[0].hail_left == 0 and cut.people[0].need == "thirst", "a need comes before waving")
+	var led := _remembering()
+	led.possess("a")
+	led.step()
+	check(_hails(led).filter(func(e): return e.person == "a").is_empty(), "nobody waves on behalf of the person you lead")
+	var far := _remembering(Tuning.NOTICE + 2.0)
+	far.step()
+	var walled := _remembering()
+	walled.find_path = func(_from: Vector2, _to: Vector2) -> PackedVector2Array: return PackedVector2Array()
+	walled.step()
+	check(_hails(far).is_empty() and _hails(walled).is_empty(), "no wave from too far off, or with no way between")
+
+	var old: Dictionary = JSON.parse_string(JSON.stringify(_remembering().to_dict()))
+	var first := _company()
+	first.step()
+	for i in Tuning.GREET_MINUTES:
+		first.step()
+	var before_memories: Dictionary = JSON.parse_string(JSON.stringify(first.to_dict()))
+	before_memories.erase("knows")
+	var upgraded := _company()
+	check(upgraded.apply_dict(before_memories) and upgraded.knows.a.has("b") and upgraded.knows.b.has("a"),
+		"a save from before memories remembers the meetings in its history")
+	var emptied := _company()
+	old.events = []
+	check(emptied.apply_dict(old) and emptied.knows.a.has("b"), "and memories outlast the event history")
+	old.knows.a.b.minute = "then"
+	check(not _company().apply_dict(old), "a damaged memory refuses the save")
+
+## A failure part way through New World must leave the newest world as the one that loads.
+func _check_retire_failures() -> void:
+	var saves := SaveGame.new()
+	saves.path = "user://selftest_retire.json"
+	var names := ["", ".bak", ".tmp", ".old", ".old.bak", ".old-2", ".old-2.bak"]
+	var real_copy := saves.copy
+	var real_remove := saves.remove
+	for broken in ["the first copy", "the second copy", "removing the backup", "removing the save"]:
+		for suffix in names:
+			DirAccess.remove_absolute(saves.path + suffix)
+		saves.write({"world": "older"})
+		saves.write({"world": "newer"})
+		var count := [0]
+		var fail_at := 1 if broken in ["the first copy", "removing the backup"] else 2
+		var failing := func(real: Callable) -> Callable:
+			return func(a: String, b := "") -> int:
+				count[0] += 1
+				if count[0] == fail_at:
+					return ERR_CANT_CREATE
+				return real.call(a) if b == "" else real.call(a, b)
+		saves.copy = failing.call(real_copy) if broken.ends_with("copy") else real_copy
+		saves.remove = failing.call(real_remove) if broken.begins_with("removing") else real_remove
+		check(not saves.retire() and saves.read().get("world") == "newer", "if %s fails, the newest world still loads" % broken)
+	saves.copy = real_copy
+	saves.remove = real_remove
+	for suffix in names:
+		DirAccess.remove_absolute(saves.path + suffix)
+	# A leftover backup with no partner is not written over.
+	var orphan := FileAccess.open(saves.path + ".old.bak", FileAccess.WRITE)
+	orphan.store_string("orphan")
+	orphan.close()
+	saves.write({"world": "mine"})
+	check(saves.retire() and FileAccess.get_file_as_string(saves.path + ".old.bak") == "orphan"
+		and "mine" in FileAccess.get_file_as_string(saves.path + ".old-2"), "a leftover archive is left alone")
+	for suffix in names:
+		DirAccess.remove_absolute(saves.path + suffix)
+
+## On the island: she remembers him and waves as he goes by.
+func _check_wave_on_screen() -> void:
+	var life: Life = main.life
+	var island := life.state
+	var before := island.to_dict()
+	main.set_mode(main.Mode.GOD)
+	life.running = false
+	var mara: Dictionary = island.people[0]
+	var ivo: Dictionary = island.people[1]
+	for p in island.people:
+		p.thirst = 0
+		p.hunger = 0
+		p.tiredness = 0
+		p.activity = "idle"
+		p.need = ""
+		p.path = PackedVector2Array()
+		p.hail_left = 0
+		p.timer = 0
+	ivo.position = mara.position + Vector2(2.5, 0)
+	island.met = {"person-1|person-2": island.minute}
+	island.knows = {"person-1": {"person-2": {"event": 1, "minute": island.minute - 100, "where": "by the berry bush", "hailed": 0}}}
+	island.step()
+	for v in life.views:
+		v.snap()
+	life.selected = life.views[0]
+	main.god.focus = life.views[0].position
+	main.god.distance = 14.0
+	life.running = true
+	await frames(40)
+	life.running = false
+	check(mara.hail_left > 0 and ivo.hail_left == 0, "she waves on the island, and he need not answer")
+	var facing := -life.views[0].body.global_basis.z
+	check(facing.dot((life.views[1].position - life.views[0].position).normalized()) > 0.9, "turned toward him")
+	check("Waving to Ivo" in main.ui.person_text.text, "the card says she is waving")
+	await shot("23_wave")
+	# The gesture itself, close up and without the card.
+	life.selected = null
+	var distance: float = main.god.distance
+	main.god.distance = 7.0
+	life.running = true
+	await frames(30)
+	life.running = false
+	await shot("24_wave_close")
+	life.selected = life.views[0]
+	main.god.distance = distance
+	island.apply_dict(JSON.parse_string(JSON.stringify(before)))
+	for v in life.views:
+		v.snap()
+	life.clear_selection()
+	main.god.distance = 55.0
+	life.running = true
+	main.set_mode(main.Mode.WALK)
+
+func _hails(w: WorldState) -> Array:
+	return w.events.filter(func(e): return e.type == "hailed")
+
 func _check_save_safety() -> void:
 	var good := _last_berry()
 	good.advance(40)
@@ -1220,7 +1397,7 @@ func _check_meetings() -> void:
 		again.step()
 	check(JSON.stringify(_facts(again)) == JSON.stringify(facts), "and it finishes the same way, once")
 	var whole := _company()
-	check(whole.apply_dict(JSON.parse_string(JSON.stringify(w.to_dict()))) and _facts(whole).size() == 1 and whole.next_event == 2,
+	check(whole.apply_dict(JSON.parse_string(JSON.stringify(w.to_dict()))) and _facts(whole).size() == 1 and whole.next_event == w.next_event,
 		"a finished greeting loads back and the numbering carries on")
 
 	var urgent := _company()
@@ -1332,6 +1509,10 @@ func _check_meetings() -> void:
 		island.step()
 	var natural := island.events.filter(func(e): return e.id >= from and e.type in ["greeted", "acknowledged"])
 	check(natural.size() > 0, "they cross paths on their own: %d times in %d days" % [natural.size(), days])
+	var waves := island.events.filter(func(e): return e.id >= from and e.type == "hailed")
+	check(waves.size() > 0, "and later wave to each other: %d times" % waves.size())
+	for e in waves.slice(0, 6):
+		print("WAVE  %s  %s" % [WorldState.time_text(e.minute), island.event_text(e)])
 	island.apply_dict(JSON.parse_string(JSON.stringify(before)))
 	main.set_mode(main.Mode.GOD)
 	var mara: Dictionary = island.people[0]
@@ -1472,6 +1653,9 @@ func _run() -> void:
 	await _check_eating_by_hand()
 	_check_old_worlds_and_version()
 	await _check_meetings()
+	_check_memories()
+	_check_retire_failures()
+	await _check_wave_on_screen()
 	await _check_borrowed_animation()
 	await _check_low_setting()
 	main.settings.quality = 1

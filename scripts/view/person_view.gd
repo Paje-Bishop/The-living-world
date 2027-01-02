@@ -14,6 +14,7 @@ var animation: AnimationPlayer
 var _limbs: Array[Node3D] = []
 var _phase := 0.0
 var _look := 0.0
+var _wave := 0.0
 
 func setup(p: Dictionary, t: WorldTerrain, library: ModelLibrary) -> void:
 	person = p
@@ -92,7 +93,8 @@ func refresh(delta: float, running: bool) -> void:
 	var target := _spot()
 	var move := target - position
 	position = position.lerp(target, minf(1.0, delta * 8.0))
-	var walking: bool = String(person.activity).begins_with("walking") or person.activity == "going home"
+	var hailing: bool = int(person.get("hail_left", 0)) > 0
+	var walking: bool = not hailing and (String(person.activity).begins_with("walking") or person.activity == "going home")
 	var busy: bool = person.activity in ["drinking", "eating"]
 	var asleep: bool = person.activity == "sleeping"
 	var sitting: bool = person.activity == "sitting"
@@ -101,8 +103,8 @@ func refresh(delta: float, running: bool) -> void:
 		var tick := minf(delta, 0.1)
 		_look += tick * 1.3
 		body.rotation.y += cos(_look) * tick * 1.3
-	# People greeting turn to each other.
-	if running and other != null and person.activity == "greeting":
+	# People greeting turn to each other; someone waving turns to who they wave at.
+	if running and other != null and (hailing or person.activity == "greeting"):
 		var to := other.position - position
 		if Vector2(to.x, to.z).length() > 0.1:
 			body.rotation.y = lerp_angle(body.rotation.y, atan2(-to.x, -to.z), minf(1.0, delta * 6.0))
@@ -133,6 +135,8 @@ func refresh(delta: float, running: bool) -> void:
 		return
 	if running and walking:
 		_phase += delta * 7.0
+	if running and hailing:
+		_wave += minf(delta, 0.1) * 9.0
 	var swing := sin(_phase) * 0.55 if walking else 0.0
 	for i in _limbs.size():
 		_limbs[i].rotation.x = swing * (1.0 if i % 3 == 0 else -1.0)
@@ -142,8 +146,11 @@ func refresh(delta: float, running: bool) -> void:
 			_limbs[i].rotation.x = PI / 2.0 if i < 2 else -0.6
 			splay = (0.75 if i == 0 else -0.75) if i < 2 else 0.0
 		_limbs[i].rotation.y = splay
-		# One arm raised in greeting.
-		_limbs[i].rotation.z = 2.5 if person.activity == "greeting" and i == 3 else 0.0
+		# One arm raised in greeting, or held lower and waved in passing.
+		var raised := 0.0
+		if i == 3:
+			raised = 2.5 if person.activity == "greeting" else (2.0 + sin(_wave) * 0.45 if hailing else 0.0)
+		_limbs[i].rotation.z = raised
 	var lean := -PI / 2.0 if asleep else (-0.5 if busy else 0.0)
 	body.rotation.x = lerpf(body.rotation.x, lean, minf(1.0, delta * 5.0))
 	body.position.y = lerpf(body.position.y, 0.2 if asleep else (-0.72 if sitting else 0.0), minf(1.0, delta * 5.0))
